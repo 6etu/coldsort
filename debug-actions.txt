@@ -1,0 +1,6 @@
+dashboard page=200 link=https://tmpfiles.org/dl/1797540884.080e447bd9cef867/wvAtGPRXvNIF/dashboard.png
+dashboard dl=200 size=19956 sha=4716f4021a7cccc39186f40a4b0b349938d175b7
+configuration page=200 link=https://tmpfiles.org/dl/1797540885.91a1253f3370e7fa/wGA7GMRfv7FY/configuration.png
+configuration dl=200 size=20956 sha=5a32992042c290bc2064d0ad216710cd2c31cb1e
+historique page=200 link=https://tmpfiles.org/dl/1797540887.c3e6506ea7c9640f/wVAkGXRRvYDy/historique.png
+historique dl=200 size=21579 sha=9d2124fadc19c51328af09f84e165c7ea02168aa
