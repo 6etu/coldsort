@@ -1,0 +1,17 @@
+# Build
+/target/
+**/*.rs.bk
+*.pdb
+
+# Données locales d'exécution (ne jamais versionner l'historique ni les journaux)
+/data/
+*.db
+*.db-shm
+*.db-wal
+decisions.log
+
+# Divers
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
