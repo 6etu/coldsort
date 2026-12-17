@@ -1,0 +1,128 @@
+# Exemple de configuration ColdSort
+# Emplacement réel sous Windows : %APPDATA%\ColdSort\config.toml
+# Les chemins peuvent être écrits avec des slashs (« C:/Users/... ») ou des barres inverses.
+
+watched_folder = "C:/Users/Teo/Downloads"
+create_missing_targets = true
+simulation_default = true
+confirm_before_move = true
+continuous_watch = true
+rename_conflicts = true
+detect_duplicates = true
+
+# Repli quand aucune catégorie ne correspond : "divers" ou "unsorted".
+fallback_mode = "divers"
+unsorted_folder = "C:/Users/Teo/Downloads/ColdSort/Non trié"
+
+# Surveillance continue : intervalle entre deux passes et délai de stabilité des fichiers.
+watch_interval_secs = 3
+settle_secs = 2
+
+# IA locale Ollama — désactivée par défaut, adresse locale uniquement, aucun envoi cloud.
+[ai]
+enabled = false
+endpoint = "http://localhost:11434"
+model = "qwen2.5:1.5b"
+timeout_secs = 30
+
+# Dossiers cibles. Chaque famille de conditions renseignée doit correspondre (ET),
+# les valeurs d'une même famille sont des alternatives (OU).
+# Les règles avec mots-clés, types MIME ou taille sont prioritaires sur les extensions.
+# kind : documents, images, videos, audio, archives, programs, divers, any.
+
+[[targets]]
+name = "Documents"
+path = "C:/Users/Teo/Downloads/ColdSort/Documents"
+kind = "documents"
+extensions = ["pdf", "docx", "doc", "odt", "rtf", "txt", "md", "xlsx", "xls", "ods", "pptx", "ppt", "odp", "csv", "epub"]
+keywords = []
+mime_types = []
+min_size_mb = 0.0
+max_size_mb = 0.0
+subfolders = true
+enabled = true
+
+[[targets]]
+name = "Images"
+path = "C:/Users/Teo/Downloads/ColdSort/Images"
+kind = "images"
+extensions = ["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "svg", "heic", "avif"]
+keywords = []
+mime_types = []
+min_size_mb = 0.0
+max_size_mb = 0.0
+subfolders = false
+enabled = true
+
+[[targets]]
+name = "Vidéos"
+path = "C:/Users/Teo/Downloads/ColdSort/Vidéos"
+kind = "videos"
+extensions = ["mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v", "mpg", "mpeg", "3gp"]
+keywords = []
+mime_types = []
+min_size_mb = 0.0
+max_size_mb = 0.0
+subfolders = false
+enabled = true
+
+[[targets]]
+name = "Audio"
+path = "C:/Users/Teo/Downloads/ColdSort/Audio"
+kind = "audio"
+extensions = ["mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus", "mid", "midi"]
+keywords = []
+mime_types = []
+min_size_mb = 0.0
+max_size_mb = 0.0
+subfolders = false
+enabled = true
+
+[[targets]]
+name = "Archives"
+path = "C:/Users/Teo/Downloads/ColdSort/Archives"
+kind = "archives"
+extensions = ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "tgz"]
+keywords = []
+mime_types = []
+min_size_mb = 0.0
+max_size_mb = 0.0
+subfolders = false
+enabled = true
+
+[[targets]]
+name = "Programmes"
+path = "C:/Users/Teo/Downloads/ColdSort/Programmes"
+kind = "programs"
+extensions = ["exe", "msi", "bat", "cmd", "ps1", "com", "scr", "appx", "msix", "deb", "rpm", "apk", "sh", "rs", "py", "js", "ts", "c", "cpp", "h", "java", "go", "cs", "php", "rb", "html", "css", "json", "yaml", "yml", "toml", "xml", "sql"]
+keywords = []
+mime_types = []
+min_size_mb = 0.0
+max_size_mb = 0.0
+subfolders = false
+enabled = true
+
+[[targets]]
+name = "Divers"
+path = "C:/Users/Teo/Downloads/ColdSort/Divers"
+kind = "divers"
+extensions = []
+keywords = []
+mime_types = []
+min_size_mb = 0.0
+max_size_mb = 0.0
+subfolders = false
+enabled = true
+
+# Exemple de règle explicite prioritaire (décommentez pour l'essayer) :
+# [[targets]]
+# name = "Factures EDF"
+# path = "C:/Users/Teo/Downloads/ColdSort/Documents/Factures EDF"
+# kind = "documents"
+# extensions = ["pdf"]
+# keywords = ["edf", "électricité"]
+# mime_types = ["application/pdf"]
+# min_size_mb = 0.0
+# max_size_mb = 0.0
+# subfolders = false
+# enabled = true
