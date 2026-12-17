@@ -13,14 +13,27 @@ jobs:
       - uses: actions/checkout@v4
       - name: Telecharger les captures
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p docs/screenshots
-          curl -fsSL "https://tmpfiles.org/dl/1797540731.f3f4dcb9785c1cc8/wvAtGPRXvNIF/dashboard.png" -o docs/screenshots/dashboard.png
-          curl -fsSL "https://tmpfiles.org/dl/1797540773.5923c164201ef25a/wGA7GMRfv7FY/configuration.png" -o docs/screenshots/configuration.png
-          curl -fsSL "https://tmpfiles.org/dl/1797540774.01101f692bec1b40/wVAkGXRRvYDy/historique.png" -o docs/screenshots/historique.png
-          echo "0ce78bae12906fa1b8470bf8be9e6f5214e9321e  docs/screenshots/dashboard.png" | sha1sum -c -
-          echo "0fbb2f41ce8a80367f19f370cf6b59f2228dfc61  docs/screenshots/configuration.png" | sha1sum -c -
-          echo "6d29447ec6de6def59830840ef775a96639c6a7f  docs/screenshots/historique.png" | sha1sum -c -
+          : > /tmp/debug.txt
+          ok=1
+          for spec in "wvAtGPRXvNIF dashboard" "wGA7GMRfv7FY configuration" "wVAkGXRRvYDy historique"; do
+            set -- $spec; id=$1; name=$2
+            code=$(curl -sSL -m 30 -o /tmp/$name.html -w '%{http_code}' "https://tmpfiles.org/$id/$name.png" || true)
+            link=$(grep -oE 'https://tmpfiles.org/dl/[^"]+' /tmp/$name.html | head -1 || true)
+            echo "$name page=$code link=$link" >> /tmp/debug.txt
+            if [ -n "$link" ]; then
+              dcode=$(curl -sSL -m 30 -o docs/screenshots/$name.png -w '%{http_code}' "$link" || true)
+              echo "$name dl=$dcode size=$(stat -c%s docs/screenshots/$name.png 2>/dev/null || echo 0) sha=$(sha1sum docs/screenshots/$name.png 2>/dev/null | cut -d' ' -f1)" >> /tmp/debug.txt
+            else
+              ok=0
+            fi
+          done
+          cat /tmp/debug.txt
+          echo "0ce78bae12906fa1b8470bf8be9e6f5214e9321e  docs/screenshots/dashboard.png" | sha1sum -c - || ok=0
+          echo "0fbb2f41ce8a80367f19f370cf6b59f2228dfc61  docs/screenshots/configuration.png" | sha1sum -c - || ok=0
+          echo "6d29447ec6de6def59830840ef775a96639c6a7f  docs/screenshots/historique.png" | sha1sum -c - || ok=0
+          test "$ok" = 1
       - name: Nettoyer et publier
         run: |
           set -euo pipefail
@@ -31,3 +44,12 @@ jobs:
           git add -A
           git commit -m "Assemble les captures d'ecran reelles (PNG)"
           git push
+      - name: Diagnostic
+        if: failure()
+        run: |
+          cp /tmp/debug.txt debug-actions.txt || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f debug-actions.txt || true
+          git commit -m "Diagnostic assemble" || true
+          git push || true
