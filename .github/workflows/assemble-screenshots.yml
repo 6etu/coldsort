@@ -1,0 +1,28 @@
+name: assemble-screenshots
+
+on:
+  push:
+    paths:
+      - 'assets-build/**'
+
+permissions:
+  contents: write
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rebuild PNG screenshots
+        run: |
+          set -euo pipefail
+          cat assets-build/dashboard-*.txt | tr -d '\n' | base64 -d > docs/screenshots/dashboard.png
+          cat assets-build/configuration-*.txt | tr -d '\n' | base64 -d > docs/screenshots/configuration.png
+          cat assets-build/historique-*.txt | tr -d '\n' | base64 -d > docs/screenshots/historique.png
+          rm -rf assets-build
+          rm -f .github/workflows/assemble-screenshots.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Assemble les captures d'écran réelles (PNG)"
+          git push
