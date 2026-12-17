@@ -285,7 +285,6 @@ pub fn run_watcher(
                     }
                     FileOutcome::Locked { .. } => {
                         // Fichier verrouillé ou en cours de téléchargement : nouvel essai à la prochaine passe.
-                        }
                     }
                     FileOutcome::Gone => {
                         if let Ok(mut map) = seen.lock() {
