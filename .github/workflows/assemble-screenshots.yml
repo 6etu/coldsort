@@ -1,28 +1,33 @@
 name: assemble-screenshots
-
 on:
   push:
     paths:
       - 'assets-build/**'
-
+      - '.github/workflows/assemble-screenshots.yml'
 permissions:
   contents: write
-
 jobs:
   assemble:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Rebuild PNG screenshots
+      - name: Telecharger les captures
         run: |
           set -euo pipefail
-          cat assets-build/dashboard-*.txt | tr -d '\n' | base64 -d > docs/screenshots/dashboard.png
-          cat assets-build/configuration-*.txt | tr -d '\n' | base64 -d > docs/screenshots/configuration.png
-          cat assets-build/historique-*.txt | tr -d '\n' | base64 -d > docs/screenshots/historique.png
+          mkdir -p docs/screenshots
+          curl -fsSL "https://tmpfiles.org/dl/1797540731.f3f4dcb9785c1cc8/wvAtGPRXvNIF/dashboard.png" -o docs/screenshots/dashboard.png
+          curl -fsSL "https://tmpfiles.org/dl/1797540773.5923c164201ef25a/wGA7GMRfv7FY/configuration.png" -o docs/screenshots/configuration.png
+          curl -fsSL "https://tmpfiles.org/dl/1797540774.01101f692bec1b40/wVAkGXRRvYDy/historique.png" -o docs/screenshots/historique.png
+          echo "0ce78bae12906fa1b8470bf8be9e6f5214e9321e  docs/screenshots/dashboard.png" | sha1sum -c -
+          echo "0fbb2f41ce8a80367f19f370cf6b59f2228dfc61  docs/screenshots/configuration.png" | sha1sum -c -
+          echo "6d29447ec6de6def59830840ef775a96639c6a7f  docs/screenshots/historique.png" | sha1sum -c -
+      - name: Nettoyer et publier
+        run: |
+          set -euo pipefail
           rm -rf assets-build
           rm -f .github/workflows/assemble-screenshots.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -m "Assemble les captures d'écran réelles (PNG)"
+          git commit -m "Assemble les captures d'ecran reelles (PNG)"
           git push
