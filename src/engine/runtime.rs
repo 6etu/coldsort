@@ -1,0 +1,364 @@
+//! Exécution en arrière-plan : workers, annulation et surveillance continue.
+
+use super::*;
+
+/// Rapport d'annulation (un fichier ou un lot).
+
+#[derive(Clone, Debug, Default)]
+pub struct UndoReport {
+    pub restored: usize,
+    pub failed: usize,
+    pub messages: Vec<String>,
+}
+
+impl UndoReport {
+    pub fn summary(&self) -> String {
+        match (self.restored, self.failed) {
+            (0, 0) => "aucune entrée à annuler".to_string(),
+            (r, 0) => format!("{r} fichier(s) remis à leur emplacement d'origine"),
+            (0, f) => format!("annulation impossible ({f} échec(s))"),
+            (r, f) => format!("{r} fichier(s) restauré(s), {f} échec(s)"),
+        }
+    }
+}
+
+/// Remet un fichier (ou un lot) à son emplacement d'origine, sans jamais écraser.
+pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
+    let mut report = UndoReport::default();
+    for &id in ids {
+        let entry = match ctx.history.get(id) {
+            Ok(Some(e)) => e,
+            Ok(None) => {
+                report.failed += 1;
+                report.messages.push(format!("entrée #{id} introuvable"));
+                continue;
+            }
+            Err(e) => {
+                report.failed += 1;
+                report.messages.push(format!("lecture de l'entrée #{id} impossible : {e}"));
+                continue;
+            }
+        };
+        if !entry.is_undoable() {
+            report.failed += 1;
+            report.messages.push(format!("« {} » n'est pas un déplacement annulable", entry.file_name));
+            continue;
+        }
+        let dest_path = PathBuf::from(&entry.dest_path);
+        if !path_exists(&dest_path) {
+            report.failed += 1;
+            report.messages.push(format!(
+                "fichier introuvable à la destination pour « {} » ({})",
+                entry.file_name, entry.dest_path
+            ));
+            let _ = append_log(ctx.log_path, &entry, "annulation impossible (destination absente)");
+            continue;
+        }
+        let source_dir = PathBuf::from(&entry.source_dir);
+        if !dir_exists(&source_dir) {
+            if let Err(e) = fs::create_dir_all(api_path(&source_dir)) {
+                report.failed += 1;
+                report.messages.push(format!("recréation du dossier source impossible : {e}"));
+                continue;
+            }
+        }
+        let restore_path = match resolve_destination(&source_dir, &entry.file_name, true) {
+            Some(p) => p,
+            None => {
+                report.failed += 1;
+                report.messages.push(format!("aucun nom disponible pour restaurer « {} »", entry.file_name));
+                continue;
+            }
+        };
+        let renamed = restore_path.file_name().map(|n| n.to_string_lossy().to_string() != entry.file_name).unwrap_or(false);
+        if let Err(e) = fs::rename(api_path(&dest_path), api_path(&restore_path)) {
+            report.failed += 1;
+            let msg = format!("déplacement retour impossible pour « {} » : {e}", entry.file_name);
+            report.messages.push(msg);
+            let _ = append_log(ctx.log_path, &entry, "annulation impossible (déplacement retour)");
+            continue;
+        }
+        if let Err(e) = ctx.history.mark_undone(id) {
+            report.failed += 1;
+            let msg = format!("fichier remis en place mais historique non mis à jour : {e}");
+            report.messages.push(msg);
+            let _ = append_log(ctx.log_path, &entry, "annulé (historique non mis à jour)");
+            continue;
+        }
+        let mut undo_entry = entry.clone();
+        undo_entry.dest_path = restore_path.display().to_string();
+        undo_entry.explanation = if renamed {
+            format!(
+                "annulé : remis à l'emplacement d'origine sous « {} » (nom d'origine occupé, aucun écrasement)",
+                restore_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+            )
+        } else {
+            "annulé : remis à son emplacement d'origine".to_string()
+        };
+        let _ = append_log(ctx.log_path, &undo_entry, "annulé");
+        report.restored += 1;
+        report.messages.push(format!(
+            "« {} » restauré dans {}",
+            entry.file_name,
+            restore_path.display()
+        ));
+    }
+    report
+}
+
+fn open_worker_history(db_path: &Path, tx: &Sender<JobEvent>) -> Option<History> {
+    match History::open(db_path) {
+        Ok(h) => Some(h),
+        Err(e) => {
+            let _ = tx.send(JobEvent::Notice(format!("historique indisponible : {e}")));
+            None
+        }
+    }
+}
+
+fn worker_ai(settings: &Settings) -> Option<OllamaClient> {
+    if settings.ai.enabled {
+        OllamaClient::new(&settings.ai).ok()
+    } else {
+        None
+    }
+}
+
+/// Point d'entrée d'un job à la demande (thread de travail).
+pub fn worker_run_job(
+    settings: Settings,
+    db_path: PathBuf,
+    log_path: PathBuf,
+    mode: JobMode,
+    job_lock: Arc<Mutex<()>>,
+    tx: Sender<JobEvent>,
+) {
+    let _guard = job_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(history) = open_worker_history(&db_path, &tx) else {
+        let mut summary = JobSummary { mode: Some(mode), fatal: Some("historique indisponible".into()), ..Default::default() };
+        summary.pending_after = count_pending(&settings);
+        let _ = tx.send(JobEvent::JobFinished(summary));
+        return;
+    };
+    let ai = worker_ai(&settings);
+    let ctx = EngineCtx {
+        settings: &settings,
+        history: &history,
+        log_path: &log_path,
+        ai: ai.as_ref(),
+    };
+    run_job(&ctx, mode, &mut |ev| {
+        let _ = tx.send(ev);
+    });
+}
+
+/// Point d'entrée d'une annulation (seul ou en lot) dans un thread de travail.
+pub fn worker_undo(
+    settings: Settings,
+    db_path: PathBuf,
+    log_path: PathBuf,
+    ids: Vec<i64>,
+    job_lock: Arc<Mutex<()>>,
+    tx: Sender<JobEvent>,
+) {
+    let Some(history) = open_worker_history(&db_path, &tx) else {
+        let _ = tx.send(JobEvent::UndoFinished { restored: 0, failed: ids.len(), message: "historique indisponible".into() });
+        return;
+    };
+    let report = {
+        let _guard = job_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = EngineCtx {
+            settings: &settings,
+            history: &history,
+            log_path: &log_path,
+            ai: None,
+        };
+        undo_entries(&ctx, &ids)
+    };
+    let _ = tx.send(JobEvent::Pending(count_pending(&settings)));
+    let _ = tx.send(JobEvent::UndoFinished {
+        restored: report.restored,
+        failed: report.failed,
+        message: report.summary(),
+    });
+}
+
+/// Boucle de surveillance continue : scrute le dossier, attend que les fichiers soient stables,
+/// puis simule ou déplace selon le mode courant. Les fichiers verrouillés sont réessayés plus tard.
+#[allow(clippy::too_many_arguments)]
+pub fn run_watcher(
+    settings: Arc<RwLock<Settings>>,
+    db_path: PathBuf,
+    log_path: PathBuf,
+    tx: Sender<JobEvent>,
+    paused: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    simulation: Arc<AtomicBool>,
+    job_lock: Arc<Mutex<()>>,
+    seen: Arc<Mutex<HashMap<PathBuf, Fingerprint>>>,
+) {
+    let Some(history) = open_worker_history(&db_path, &tx) else {
+        return;
+    };
+    let mut stability: HashMap<PathBuf, (Fingerprint, Instant)> = HashMap::new();
+    let mut last_pending: Option<usize> = None;
+
+    while !stop.load(Ordering::Relaxed) {
+        let s = settings.read().map(|g| g.clone()).unwrap_or_else(|e| e.into_inner().clone());
+        if !s.continuous_watch || paused.load(Ordering::Relaxed) {
+            sleep_interruptible(Duration::from_millis(300), &stop);
+            continue;
+        }
+
+        let candidates = list_candidates(&s);
+        let now = Instant::now();
+        let settle = Duration::from_secs(s.settle_secs);
+        let mut present: HashMap<PathBuf, Fingerprint> = HashMap::new();
+        let mut eligible: Vec<(PathBuf, Fingerprint)> = Vec::new();
+        for path in &candidates {
+            let Ok(meta) = fs::symlink_metadata(api_path(path)) else { continue };
+            let fp = fingerprint_of(&meta);
+            present.insert(path.clone(), fp);
+            match stability.get(path) {
+                Some((old_fp, since)) if *old_fp == fp => {
+                    if now.duration_since(*since) >= settle {
+                        eligible.push((path.clone(), fp));
+                    }
+                }
+                _ => {
+                    stability.insert(path.clone(), (fp, now));
+                    if settle.is_zero() {
+                        eligible.push((path.clone(), fp));
+                    }
+                }
+            }
+        }
+        stability.retain(|p, _| present.contains_key(p));
+
+        if !eligible.is_empty() {
+            let mode = if simulation.load(Ordering::Relaxed) { JobMode::Simulate } else { JobMode::Sort };
+            let ai = worker_ai(&s);
+            let ctx = EngineCtx {
+                settings: &s,
+                history: &history,
+                log_path: &log_path,
+                ai: ai.as_ref(),
+            };
+            let mut pass_seen_hashes: HashMap<String, String> = HashMap::new();
+            for (path, fp) in eligible {
+                if stop.load(Ordering::Relaxed) || paused.load(Ordering::Relaxed) {
+                    break;
+                }
+                // Le mode peut changer pendant la passe (bouton « Trier maintenant »).
+                let effective_mode = if simulation.load(Ordering::Relaxed) { JobMode::Simulate } else { JobMode::Sort };
+                let _ = mode;
+                if effective_mode == JobMode::Simulate {
+                    let already = seen
+                        .lock()
+                        .map(|m| m.get(&path).copied() == Some(fp))
+                        .unwrap_or(false);
+                    if already {
+                        continue;
+                    }
+                }
+                let outcome = {
+                    let _guard = job_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if effective_mode == JobMode::Sort && !path_exists(&path) {
+                        FileOutcome::Gone
+                    } else {
+                        process_file(&ctx, &path, effective_mode, &mut pass_seen_hashes)
+                    }
+                };
+                match outcome {
+                    FileOutcome::Decided(entry) => {
+                        let _ = tx.send(JobEvent::Decision(entry.clone()));
+                        if let Ok(mut map) = seen.lock() {
+                            match (effective_mode, entry.status) {
+                                (JobMode::Sort, Status::Moved) => {
+                                    map.remove(&path);
+                                }
+                                _ => {
+                                    map.insert(path.clone(), fp);
+                                }
+                            }
+                        }
+                    }
+                    FileOutcome::Locked { .. } => {
+                        // Fichier verrouillé ou en cours de téléchargement : nouvel essai à la prochaine passe.
+                        }
+                    }
+                    FileOutcome::Gone => {
+                        if let Ok(mut map) = seen.lock() {
+                            map.remove(&path);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Nettoie les empreintes vues devenues obsolètes.
+        if let Ok(mut map) = seen.lock() {
+            if map.len() > 4000 {
+                map.retain(|p, _| path_exists(p));
+            }
+        }
+
+        let pending = count_pending(&s);
+        if last_pending != Some(pending) {
+            last_pending = Some(pending);
+            let _ = tx.send(JobEvent::Pending(pending));
+        }
+
+        let interval = Duration::from_secs(s.watch_interval_secs.clamp(1, 3600));
+        sleep_interruptible(interval, &stop);
+    }
+}
+
+fn sleep_interruptible(total: Duration, stop: &Arc<AtomicBool>) {
+    let step = Duration::from_millis(150);
+    let start = Instant::now();
+    while start.elapsed() < total && !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(step.min(total.saturating_sub(start.elapsed())));
+    }
+}
+
+/// Formate un résumé de job pour l'interface.
+pub fn summary_message(summary: &JobSummary) -> String {
+    if let Some(fatal) = &summary.fatal {
+        return fatal.clone();
+    }
+    let mode = summary.mode.unwrap_or(JobMode::Simulate);
+    if summary.total == 0 {
+        return match mode {
+            JobMode::Simulate => "analyse terminée · aucun fichier à analyser".to_string(),
+            JobMode::Sort => "tri terminé · aucun fichier à trier".to_string(),
+        };
+    }
+    match mode {
+        JobMode::Simulate => format!(
+            "analyse simulée · {} fichier(s) · {} déplacé(s) simulé(s) · {} doublon(s) · {} ignoré(s) · {} erreur(s)",
+            summary.total, summary.simulated, summary.duplicates, summary.ignored, summary.errors
+        ),
+        JobMode::Sort => format!(
+            "tri terminé · {} déplacé(s) · {} libéré(s) · {} doublon(s) · {} ignoré(s) · {} erreur(s)",
+            summary.moved,
+            format_bytes_fr(summary.bytes_freed as f64),
+            summary.duplicates,
+            summary.ignored,
+            summary.errors
+        ),
+    }
+}
+
+/// Vérifie qu'un chemin de dossier est utilisable (utilité pour l'interface).
+pub fn folder_is_accessible(path: &Path) -> bool {
+    dir_exists(path) && fs::read_dir(api_path(path)).is_ok()
+}
+
+/// Petit utilitaire de recherche de mot-clé exposé pour les tests et l'interface.
+pub fn text_contains_keyword(text: &str, keyword: &str) -> bool {
+    let norm = normalize_text(text);
+    let kw = normalize_text(keyword);
+    keyword_in_text(&kw, &norm)
+}
+
