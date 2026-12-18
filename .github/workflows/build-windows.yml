@@ -1,0 +1,55 @@
+name: build-windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-windows.yml"
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests et compilation
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --release 2>&1 | tee ci-build.log
+          cargo build --release 2>&1 | tee -a ci-build.log
+      - name: Journal d'echec
+        if: failure()
+        shell: bash
+        run: |
+          set -u
+          git config user.name "coldsort-bot"
+          git config user.email "actions@users.noreply.github.com"
+          cp ci-build.log ci-failure.log 2>/dev/null || echo "aucun log" > ci-failure.log
+          git add ci-failure.log
+          git commit -m "Journal d'echec du build windows" || true
+          git push || true
+      - name: Paquet
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd target/release
+          ls -la coldsort.exe
+          sha256sum coldsort.exe > coldsort.exe.sha256
+          powershell -NoProfile -Command "Compress-Archive -Path coldsort.exe,coldsort.exe.sha256 -DestinationPath coldsort-windows-x64.zip -Force"
+          ls -la coldsort.exe coldsort-windows-x64.zip coldsort.exe.sha256
+      - name: Release GitHub
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v0.1.0"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" target/release/coldsort.exe target/release/coldsort-windows-x64.zip target/release/coldsort.exe.sha256 --clobber
+          else
+            gh release create "$tag" target/release/coldsort.exe target/release/coldsort-windows-x64.zip target/release/coldsort.exe.sha256 --title "ColdSort v0.1.0 (Windows x64)" --notes "Version compilée pour Windows 10/11 (64 bits), sans installation. Lancez coldsort.exe. IA locale optionnelle via Ollama (qwen2.5:1.5b)."
+          fi
