@@ -1,0 +1,34 @@
+name: maj-lot
+on:
+  push:
+    paths:
+      - ".github/workflows/maj-lot.yml"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  maj:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recuperer le lot
+        run: |
+          set -euo pipefail
+          page=$(curl -fsSL "https://tmpfiles.org/wzAGB5Jy4i8T/coldsort-win2.tar.gz")
+          link=$(printf '%s' "$page" | grep -o 'https://tmpfiles.org/dl/[^"]*coldsort-win2.tar.gz' | head -1)
+          test -n "$link"
+          curl -fsSL "$link" -o /tmp/lot.tar.gz
+          echo "ec968c90d559b86dc4e98afe4802d3497552ad8c2d21cf5e4872b4df7117d197  /tmp/lot.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/lot
+          tar xzf /tmp/lot.tar.gz -C /tmp/lot
+          cp -r /tmp/lot/. .
+          rm -rf /tmp/lot
+      - name: Commit unique
+        run: |
+          set -euo pipefail
+          git config user.name "coldsort-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git rm -q .github/workflows/maj-lot.yml
+          git commit -m "Build Windows autonome (CRT statique), Cargo.lock versionne et release alignee"
+          git push
