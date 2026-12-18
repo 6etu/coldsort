@@ -70,13 +70,7 @@ impl ColdSortApp {
                 ui::label(ui, "· chaque décision est journalisée et annulable", 11.5, ui::TEXT_SOFT);
                 if sim {
                     ui.add_space(10.0);
-                    ui::chip(
-                        ui,
-                        "mode simulation actif → il sera désactivé pour ce tri réel",
-                        ui::TEXT_SOFT,
-                        Color32::TRANSPARENT,
-                        ui::BORDER_SOFT,
-                    );
+                    ui::chip(ui, "mode simulation actif → il sera désactivé pour ce tri réel", ui::TEXT_SOFT);
                 }
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
@@ -194,7 +188,7 @@ impl ColdSortApp {
                 ui::label(ui, "0 mo = pas de limite · les critères renseignés se cumulent (ET), les valeurs d'une liste sont alternatives (OU)", 10.0, ui::MUTED_2);
                 if let Some(err) = &ed.error {
                     ui.add_space(6.0);
-                    ui::label(ui, err, 11.0, ui::RED);
+                    ui::label(ui, err, 11.0, ui::ACCENT_BRIGHT);
                 }
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -288,7 +282,7 @@ impl ColdSortApp {
                 ui.add_space(6.0);
                 ui::label(ui, &format!("dossier courant : {}", picker.current.display()), 10.5, ui::MUTED);
                 if let Some(err) = &picker.error {
-                    ui::label(ui, err, 10.5, ui::RED);
+                    ui::label(ui, err, 10.5, ui::ACCENT_BRIGHT);
                 }
                 ui.add_space(8.0);
                 Frame::new()

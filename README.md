@@ -233,7 +233,7 @@ coldsort [options]
   --help                       affiche l'aide
 ```
 
-L'option `--screenshot` est celle qui a servi à produire les images de `docs/screenshots/` : elle démarre la vraie fenêtre egui, attend le premier rendu stable, capture le tampon de rendu et enregistre un PNG.
+L'option `--screenshot` est celle qui a servi à produire les images de `docs/screenshots/` : elle démarre la vraie fenêtre egui, attend une seconde que l'interface soit dessinée, capture le tampon de rendu et enregistre un PNG.
 
 ## Architecture du projet
 

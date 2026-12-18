@@ -10,23 +10,16 @@ use std::collections::BTreeMap;
 pub const BG: Color32 = Color32::from_rgb(10, 10, 10);
 pub const PANEL: Color32 = Color32::from_rgb(14, 14, 14);
 pub const CARD: Color32 = Color32::from_rgb(13, 13, 13);
-pub const CARD_SOFT: Color32 = Color32::from_rgb(13, 13, 13);
 pub const INPUT_BG: Color32 = Color32::from_rgb(7, 7, 7);
 pub const ROW_HOVER: Color32 = Color32::from_rgb(21, 21, 21);
 pub const BORDER: Color32 = Color32::from_rgb(42, 42, 42);
 pub const BORDER_SOFT: Color32 = Color32::from_rgb(28, 28, 28);
 pub const ACCENT: Color32 = Color32::from_rgb(235, 235, 235);
 pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(255, 255, 255);
-pub const ACCENT_DIM: Color32 = Color32::from_rgb(165, 165, 165);
 pub const TEXT: Color32 = Color32::from_rgb(232, 232, 232);
 pub const TEXT_SOFT: Color32 = Color32::from_rgb(176, 176, 176);
 pub const MUTED: Color32 = Color32::from_rgb(122, 122, 122);
 pub const MUTED_2: Color32 = Color32::from_rgb(76, 76, 76);
-// Les anciens rôles « couleur » deviennent de simples niveaux de gris.
-pub const GREEN: Color32 = TEXT;
-pub const YELLOW: Color32 = TEXT_SOFT;
-pub const RED: Color32 = ACCENT_BRIGHT;
-pub const VIOLET: Color32 = TEXT_SOFT;
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
@@ -218,7 +211,7 @@ fn button_impl(ui: &mut Ui, text: &str, kind: BtnKind, height: f32, font_size: f
 }
 
 /// Étiquette de catégorie : texte encadré, sans remplissage ni couleur.
-pub fn chip(ui: &mut Ui, text: &str, fg: Color32, _bg: Color32, _border: Color32) -> Response {
+pub fn chip(ui: &mut Ui, text: &str, fg: Color32) -> Response {
     Frame::new()
         .fill(Color32::TRANSPARENT)
         .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
@@ -228,10 +221,6 @@ pub fn chip(ui: &mut Ui, text: &str, fg: Color32, _bg: Color32, _border: Color32
             ui.add(egui::Label::new(RichText::new(text).font(FontId::monospace(10.0)).color(fg)).selectable(false));
         })
         .response
-}
-
-pub fn chip_tone(ui: &mut Ui, text: &str, _color: Color32) -> Response {
-    chip(ui, text, TEXT_SOFT, Color32::TRANSPARENT, BORDER_SOFT)
 }
 
 /// Petit carré plein (marqueur de statut), sans arrondi.

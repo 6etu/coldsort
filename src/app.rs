@@ -349,7 +349,6 @@ pub struct ColdSortApp {
     toast: Option<Toast>,
     startup_warning: Option<String>,
     screenshot: Option<ScreenshotRequest>,
-    frame_count: u64,
 }
 
 impl ColdSortApp {
@@ -464,7 +463,6 @@ impl ColdSortApp {
             toast: None,
             startup_warning,
             screenshot,
-            frame_count: 0,
         };
         if let Some(w) = app.startup_warning.clone() {
             if app.screenshot.is_none() {

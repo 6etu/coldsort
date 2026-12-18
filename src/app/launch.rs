@@ -2,8 +2,6 @@ use super::*;
 
 impl eframe::App for ColdSortApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
-        self.frame_count += 1;
-
         while let Ok(ev) = self.rx.try_recv() {
             self.handle_event(ev);
         }
@@ -105,7 +103,7 @@ pub(super) fn method_chip(ui: &mut Ui, method: Method) {
         Method::Analysis => ui::TEXT_SOFT,
         Method::Ai => ui::TEXT,
     };
-    ui::chip(ui, method.label_fr(), fg, Color32::TRANSPARENT, ui::BORDER_SOFT);
+    ui::chip(ui, method.label_fr(), fg);
 }
 
 pub(super) fn status_color(status: Status) -> Color32 {
@@ -170,13 +168,13 @@ pub(super) fn render_target_row(ui: &mut Ui, idx: usize, target: &TargetFolder, 
     let enabled = target.enabled;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        ui::chip_tone(ui, target.kind.label_fr(), ui::TEXT_SOFT);
+        ui::chip(ui, target.kind.label_fr(), ui::TEXT_SOFT);
         ui::label(ui, truncate_chars(&target.name, 26), 12.5, if enabled { ui::TEXT } else { ui::MUTED });
         if target.has_explicit_criteria() {
-            ui::chip(ui, "règle explicite", ui::TEXT_SOFT, Color32::TRANSPARENT, ui::BORDER_SOFT);
+            ui::chip(ui, "règle explicite", ui::TEXT_SOFT);
         }
         if !enabled {
-            ui::chip(ui, "inactif", ui::MUTED, Color32::TRANSPARENT, ui::BORDER_SOFT);
+            ui::chip(ui, "inactif", ui::MUTED);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;

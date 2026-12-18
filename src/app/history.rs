@@ -216,10 +216,15 @@ impl ColdSortApp {
                                     .map(|p| row_rect.contains(p))
                                     .unwrap_or(false);
                                 let is_selected = selected_snapshot.contains(&e.id);
-                                if hovered {
+                                if is_selected {
+                                    ui.painter().rect_filled(row_rect, 0.0, Color32::from_rgb(30, 30, 30));
+                                    ui.painter().rect_filled(
+                                        Rect::from_min_size(row_rect.min, vec2(2.0, row_rect.height())),
+                                        0.0,
+                                        ui::TEXT_SOFT,
+                                    );
+                                } else if hovered {
                                     ui.painter().rect_filled(row_rect, 0.0, ui::ROW_HOVER);
-                                } else if is_selected {
-                                    ui.painter().rect_filled(row_rect, 0.0, Color32::from_rgb(17, 17, 17));
                                 }
                                 ui.allocate_ui_with_layout(vec2(inner_w, 44.0), Layout::left_to_right(Align::Center), |ui| {
                                     ui.spacing_mut().item_spacing.x = gap;

@@ -306,7 +306,7 @@ impl ColdSortApp {
             ui.horizontal(|ui| {
                 ui::section_title(ui, "dossiers cibles");
                 ui.add_space(2.0);
-                ui::chip(ui, &total.to_string(), ui::MUTED, Color32::TRANSPARENT, ui::BORDER_SOFT);
+                ui::chip(ui, &total.to_string(), ui::MUTED);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui::button_small(ui, "+ ajouter", BtnKind::Secondary).clicked() {
                         add_clicked = true;
