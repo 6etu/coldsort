@@ -19,6 +19,14 @@ jobs:
           set -o pipefail
           cargo test --release 2>&1 | tee ci-build.log
           cargo build --release 2>&1 | tee -a ci-build.log
+      - name: Verification executable
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./target/release/coldsort.exe --version
+          ./target/release/coldsort.exe --help > /dev/null
+          echo "executable windows OK"
       - name: Journal d'echec
         if: failure()
         shell: bash
