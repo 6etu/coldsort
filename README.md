@@ -64,6 +64,16 @@ Les trois images ci-dessous sont de **vraies captures** de l'application en cour
 
 ## Installation
 
+### Télécharger l'exécutable (Windows)
+
+Une version compilée pour Windows 10/11 (64 bits) est publiée dans les [releases GitHub](https://github.com/6etu/coldsort/releases/latest) :
+
+- [coldsort.exe](https://github.com/6etu/coldsort/releases/latest/download/coldsort.exe) — exécutable autonome, sans installation (10,8 Mo) ;
+- [coldsort-windows-x64.zip](https://github.com/6etu/coldsort/releases/latest/download/coldsort-windows-x64.zip) — l'exécutable accompagné de son empreinte SHA-256 ;
+- [coldsort.exe.sha256](https://github.com/6etu/coldsort/releases/latest/download/coldsort.exe.sha256) — empreinte SHA-256 seule.
+
+Lancez simplement `coldsort.exe`. La compilation est automatisée par le workflow GitHub Actions [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) : `cargo test --release`, `cargo build --release` sur `windows-latest`, puis publication des fichiers dans la release `v0.1.0`.
+
 ### Prérequis pour compiler
 - Windows 10 ou 11 (également compilable sous Linux pour le développement) ;
 - [Rustup](https://rustup.rs) avec une toolchain stable récente (édition 2021) ;
@@ -239,6 +249,7 @@ L'option `--screenshot` est celle qui a servi à produire les images de `docs/sc
 
 ```text
 coldsort/
+├── .github/workflows/build-windows.yml   tests, compilation Windows et publication de la release
 ├── Cargo.toml
 ├── README.md
 ├── examples/config.toml          exemple de configuration par défaut
@@ -285,7 +296,7 @@ La suite couvre notamment :
 - **historique** : schéma SQLite, statistiques, export CSV ;
 - **Ollama** : validation d'adresses locales, analyse des réponses JSON, miniature PNG.
 
-État actuel : **40 tests unitaires, tous verts** (`cargo test --lib`).
+État actuel : **40 tests unitaires, tous verts** (`cargo test --lib`, exécutés aussi sur Windows par le workflow de release).
 
 ## Compilation release
 
@@ -295,7 +306,7 @@ cargo build --release
 
 Profil release : `opt-level = 3`, LTO « thin », `codegen-units = 1`, symboles retirés. Le résultat est `target\release\coldsort.exe`.
 
-> Note : ce dépôt a été développé et vérifié dans un environnement Linux (tests unitaires, build release Linux et captures réelles via Xvfb). Le `.exe` Windows doit être produit sur Windows avec la commande ci-dessus ; le code utilise `eframe` avec le backend `glow` (OpenGL), compatible Windows 10/11.
+> Note : ce dépôt a été développé et vérifié dans un environnement Linux (tests unitaires, build release Linux et captures réelles via Xvfb). L'exécutable Windows est compilé et testé sur Windows par GitHub Actions (`build-windows.yml`, runner `windows-latest`) puis publié dans la release `v0.1.0` ; il peut aussi être compilé localement sous Windows avec la commande ci-dessus. Le code utilise `eframe` avec le backend `glow` (OpenGL), compatible Windows 10/11.
 
 ## Limitations connues
 
