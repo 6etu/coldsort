@@ -68,11 +68,11 @@ Les trois images ci-dessous sont de **vraies captures** de l'application en cour
 
 Une version compilée pour Windows 10/11 (64 bits) est publiée dans les [releases GitHub](https://github.com/6etu/coldsort/releases/latest) :
 
-- [coldsort.exe](https://github.com/6etu/coldsort/releases/latest/download/coldsort.exe) — exécutable autonome, sans installation (10,8 Mo) ;
+- [coldsort.exe](https://github.com/6etu/coldsort/releases/latest/download/coldsort.exe) — exécutable autonome, sans installation ;
 - [coldsort-windows-x64.zip](https://github.com/6etu/coldsort/releases/latest/download/coldsort-windows-x64.zip) — l'exécutable accompagné de son empreinte SHA-256 ;
 - [coldsort.exe.sha256](https://github.com/6etu/coldsort/releases/latest/download/coldsort.exe.sha256) — empreinte SHA-256 seule.
 
-Lancez simplement `coldsort.exe`. La compilation est automatisée par le workflow GitHub Actions [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) : `cargo test --release`, `cargo build --release` sur `windows-latest`, puis publication des fichiers dans la release `v0.1.0`.
+Lancez simplement `coldsort.exe` : l'exécutable est autonome (bibliothèque d'exécution C intégrée, CRT statique), aucun runtime Visual C++ n'est à installer. La compilation est automatisée par le workflow GitHub Actions [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) : `cargo test --release --locked`, `cargo build --release --locked`, vérification de `coldsort.exe --version` sur `windows-latest`, puis publication des fichiers dans la release `v0.1.0` (étiquette alignée sur la version de `Cargo.toml`).
 
 ### Prérequis pour compiler
 - Windows 10 ou 11 (également compilable sous Linux pour le développement) ;
@@ -89,7 +89,7 @@ cd coldsort
 cargo build --release
 ```
 
-Le binaire est produit dans `target\release\coldsort.exe`. Copiez-le où vous voulez : il est autonome. Au premier lancement, la configuration par défaut est créée automatiquement.
+Le binaire est produit dans `target\release\coldsort.exe`. Copiez-le où vous voulez : il est autonome. Le fichier `Cargo.lock` est versionné : les versions des dépendances sont figées pour des compilations reproductibles. Au premier lancement, la configuration par défaut est créée automatiquement.
 
 ## Premier lancement
 
@@ -249,8 +249,10 @@ L'option `--screenshot` est celle qui a servi à produire les images de `docs/sc
 
 ```text
 coldsort/
+├── .cargo/config.toml            lie la bibliothèque d'exécution C statique sous Windows
 ├── .github/workflows/build-windows.yml   tests, compilation Windows et publication de la release
 ├── Cargo.toml
+├── Cargo.lock                    versions verrouillées des dépendances
 ├── README.md
 ├── examples/config.toml          exemple de configuration par défaut
 ├── docs/screenshots/             captures réelles (dashboard, configuration, historique)
@@ -306,7 +308,7 @@ cargo build --release
 
 Profil release : `opt-level = 3`, LTO « thin », `codegen-units = 1`, symboles retirés. Le résultat est `target\release\coldsort.exe`.
 
-> Note : ce dépôt a été développé et vérifié dans un environnement Linux (tests unitaires, build release Linux et captures réelles via Xvfb). L'exécutable Windows est compilé et testé sur Windows par GitHub Actions (`build-windows.yml`, runner `windows-latest`) puis publié dans la release `v0.1.0` ; il peut aussi être compilé localement sous Windows avec la commande ci-dessus. Le code utilise `eframe` avec le backend `glow` (OpenGL), compatible Windows 10/11.
+> Note : ce dépôt a été développé et vérifié dans un environnement Linux (tests unitaires, build release Linux et captures réelles via Xvfb). L'exécutable Windows est compilé et testé sur Windows par GitHub Actions (`build-windows.yml`, runner `windows-latest`), avec CRT statique, puis publié dans la release `v0.1.0` ; il peut aussi être compilé localement sous Windows avec la commande ci-dessus. Le code utilise `eframe` avec le backend `glow` (OpenGL), compatible Windows 10/11.
 
 ## Limitations connues
 

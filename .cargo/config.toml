@@ -1,0 +1,4 @@
+# Lie la bibliothèque d'exécution C statiquement dans le binaire Windows :
+# coldsort.exe n'a besoin d'aucun runtime Visual C++ sur la machine cible.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

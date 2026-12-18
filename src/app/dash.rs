@@ -50,7 +50,7 @@ impl ColdSortApp {
                 ui::label(ui, "local · 100 % rust · aucune donnée envoyée sur internet", 10.5, ui::MUTED_2);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(PAGE_MARGIN);
-                    ui::label(ui, "coldsort v0.1.0", 10.5, ui::MUTED_2);
+                    ui::label(ui, concat!("coldsort v", env!("CARGO_PKG_VERSION")), 10.5, ui::MUTED_2);
                 });
             },
         );
