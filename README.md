@@ -4,7 +4,7 @@
 
 ColdSort est une application de bureau Windows écrite **100 % en Rust** (egui / eframe). Elle analyse les fichiers posés dans votre dossier Téléchargements, devine leur vraie nature, choisit le bon dossier cible et déplace les fichiers — uniquement après votre accord, et toujours de façon réversible.
 
-- interface sombre et froide, typographie monospace, libellés en minuscules ;
+- interface sombre et minimaliste : fond presque noir, texte monospace, aucune couleur, libellés en minuscules, sans animation ni décoration ;
 - configuration TOML et historique SQLite stockés dans `%APPDATA%\ColdSort\` ;
 - aucun envoi sur internet, aucune suppression de fichier, aucun écrasement ;
 - IA locale **optionnelle** via Ollama, désactivée par défaut ;
@@ -42,7 +42,7 @@ Les trois images ci-dessous sont de **vraies captures** de l'application en cour
 ## Fonctionnalités
 
 ### dashboard
-- compteurs animés : fichiers analysés, déplacés, en attente, erreurs, espace libéré ;
+- compteurs : fichiers analysés, déplacés, en attente, erreurs, espace libéré ;
 - état du tri : actif, en pause ou simulation, avec bascules rapides simulation / surveillance auto et bouton pause ;
 - derniers fichiers traités avec destination, méthode et statut ;
 - répartition par dossier cible et activité du moteur en cours ;
@@ -233,7 +233,7 @@ coldsort [options]
   --help                       affiche l'aide
 ```
 
-L'option `--screenshot` est celle qui a servi à produire les images de `docs/screenshots/` : elle démarre la vraie fenêtre egui, attend la fin des animations, capture le tampon de rendu et enregistre un PNG.
+L'option `--screenshot` est celle qui a servi à produire les images de `docs/screenshots/` : elle démarre la vraie fenêtre egui, attend le premier rendu stable, capture le tampon de rendu et enregistre un PNG.
 
 ## Architecture du projet
 
@@ -246,7 +246,7 @@ coldsort/
 └── src/
     ├── main.rs                   point d'entrée, options de ligne de commande, fenêtre eframe
     ├── lib.rs                    exports des modules (cœur testable sans interface)
-    ├── ui.rs                     thème sombre froid, polices, boutons, interrupteurs, champs, composants
+    ├── ui.rs                     thème minimal monochrome (fond sombre, texte seul), boutons, interrupteurs, champs
     ├── app.rs                    état de l'application, logique d'interface, événements
     ├── app/
     │   ├── dash.rs               en-tête, pied de page, tableau de bord

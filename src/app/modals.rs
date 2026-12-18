@@ -65,17 +65,17 @@ impl ColdSortApp {
                 ui.add_space(6.0);
                 ui::label(ui, &format!("dossier surveillé : {watched}"), 11.0, ui::MUTED);
                 ui.add_space(10.0);
-                ui::label(ui, "· aucun fichier n'est supprimé", 11.5, ui::GREEN);
-                ui::label(ui, "· aucun fichier existant n'est écrasé (renommage avec suffixe)", 11.5, ui::GREEN);
-                ui::label(ui, "· chaque décision est journalisée et annulable", 11.5, ui::GREEN);
+                ui::label(ui, "· aucun fichier n'est supprimé", 11.5, ui::TEXT_SOFT);
+                ui::label(ui, "· aucun fichier existant n'est écrasé (renommage avec suffixe)", 11.5, ui::TEXT_SOFT);
+                ui::label(ui, "· chaque décision est journalisée et annulable", 11.5, ui::TEXT_SOFT);
                 if sim {
                     ui.add_space(10.0);
                     ui::chip(
                         ui,
                         "mode simulation actif → il sera désactivé pour ce tri réel",
-                        ui::YELLOW,
-                        Color32::from_rgba_unmultiplied(ui::YELLOW.r(), ui::YELLOW.g(), ui::YELLOW.b(), 18),
-                        Color32::from_rgba_unmultiplied(ui::YELLOW.r(), ui::YELLOW.g(), ui::YELLOW.b(), 70),
+                        ui::TEXT_SOFT,
+                        Color32::TRANSPARENT,
+                        ui::BORDER_SOFT,
                     );
                 }
                 ui.add_space(16.0);
@@ -426,23 +426,21 @@ impl ColdSortApp {
             self.toast = None;
             return;
         }
-        let alpha = if elapsed > 4.4 { ((5.0 - elapsed) / 0.6).clamp(0.0, 1.0) } else { 1.0 };
         let text = t.text.clone();
-        let color = toast_color(t.kind);
+        let tag = toast_tag(t.kind);
         Area::new(Id::new("coldsort_toast"))
             .order(Order::Foreground)
             .anchor(Align2::RIGHT_BOTTOM, vec2(-28.0, -42.0))
             .show(ctx, |ui| {
-                ui.set_opacity(alpha);
                 Frame::new()
-                    .fill(Color32::from_rgb(13, 25, 35))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 110)))
-                    .corner_radius(6.0)
-                    .inner_margin(Margin::symmetric(14, 10))
+                    .fill(ui::PANEL)
+                    .stroke(Stroke::new(1.0_f32, ui::BORDER))
+                    .corner_radius(0.0)
+                    .inner_margin(Margin::symmetric(14, 9))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            ui::dot(ui, color, 7.0);
+                            ui::label(ui, format!("[{tag}]"), 10.5, ui::MUTED);
                             ui::label(ui, truncate_chars(&text, 110), 11.5, ui::TEXT);
                         });
                     });

@@ -4,7 +4,7 @@ use super::launch::*;
 impl ColdSortApp {
     // ------------------------------------------------------------------ historique
 
-    pub(super) fn render_history_fixed(&mut self, ui: &mut Ui, elapsed: f32) {
+    pub(super) fn render_history_fixed(&mut self, ui: &mut Ui) {
         let w = ui.available_width();
         let cw = (w - PAGE_MARGIN * 2.0).min(MAX_CONTENT_W);
         let left = ((w - cw) * 0.5).max(24.0);
@@ -12,9 +12,7 @@ impl ColdSortApp {
         ui.horizontal(|ui| {
             ui.add_space(left);
             ui.allocate_ui_with_layout(vec2(cw, h), Layout::top_down(Align::Min), |ui| {
-                ui.add_space(20.0);
-                let ease = ui::ease_out(elapsed / 0.38);
-                ui.set_opacity(0.12 + 0.88 * ease);
+                ui.add_space(18.0);
                 self.render_history_content(ui);
             });
         });
@@ -28,7 +26,7 @@ impl ColdSortApp {
         // Titre
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui::label(ui, "historique", 30.0, ui::TEXT);
+                ui::label(ui, "historique", 26.0, ui::TEXT);
                 ui.add_space(1.0);
                 ui::label(ui, "journal des décisions · chaque déplacement est réversible", 11.5, ui::MUTED);
             });
@@ -63,7 +61,7 @@ impl ColdSortApp {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui::text_input(ui, &mut filter_text, "rechercher un fichier, une destination…", 250.0);
+                    ui::text_input(ui, &mut filter_text, "rechercher un fichier, une destination…", 300.0);
                     ui.add_space(2.0);
                     ui::vsep(ui, 22.0);
                     ui.add_space(2.0);
@@ -219,9 +217,9 @@ impl ColdSortApp {
                                     .unwrap_or(false);
                                 let is_selected = selected_snapshot.contains(&e.id);
                                 if hovered {
-                                    ui.painter().rect_filled(row_rect, 4.0, ui::ROW_HOVER);
+                                    ui.painter().rect_filled(row_rect, 0.0, ui::ROW_HOVER);
                                 } else if is_selected {
-                                    ui.painter().rect_filled(row_rect, 4.0, Color32::from_rgba_unmultiplied(127, 231, 255, 8));
+                                    ui.painter().rect_filled(row_rect, 0.0, Color32::from_rgb(17, 17, 17));
                                 }
                                 ui.allocate_ui_with_layout(vec2(inner_w, 44.0), Layout::left_to_right(Align::Center), |ui| {
                                     ui.spacing_mut().item_spacing.x = gap;
@@ -253,7 +251,7 @@ impl ColdSortApp {
                                     });
                                     cell(ui, dest_w, |ui| {
                                         let dest = if e.dest_dir.is_empty() { "—".to_string() } else { truncate_chars(&tail_components(&e.dest_dir, 2), 23) };
-                                        ui.add(egui::Label::new(ui::mono(dest, 11.0, ui::ACCENT_DIM)).truncate()).on_hover_text(format!("{}\n{}", e.dest_dir, e.dest_path));
+                                        ui.add(egui::Label::new(ui::mono(dest, 11.0, ui::TEXT_SOFT)).truncate()).on_hover_text(format!("{}\n{}", e.dest_dir, e.dest_path));
                                     });
                                     cell(ui, method_w, |ui| {
                                         method_chip(ui, e.method);

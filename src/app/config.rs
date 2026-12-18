@@ -6,23 +6,19 @@ impl ColdSortApp {
 
     pub(super) fn render_configuration_content(&mut self, ui: &mut Ui) {
         let dirty = self.config_dirty;
-        let saved_at = self.config_saved_at;
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui::label(ui, "configuration", 30.0, ui::TEXT);
+                ui::label(ui, "configuration", 26.0, ui::TEXT);
                 ui.add_space(1.0);
                 ui::label(ui, "règles de tri, dossiers cibles et intelligence locale", 11.5, ui::MUTED);
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (text, color) = if dirty {
-                    ("sauvegarde auto · en cours…".to_string(), ui::YELLOW)
-                } else if self.demo {
-                    ("sauvegarde auto · enregistré".to_string(), ui::GREEN)
+                    ("sauvegarde auto · en cours…", ui::TEXT_SOFT)
                 } else {
-                    let _ = saved_at;
-                    ("sauvegarde auto · enregistré".to_string(), ui::GREEN)
+                    ("sauvegarde auto · enregistré", ui::MUTED)
                 };
-                ui::chip(ui, &text, color, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 18), Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 70));
+                ui::label(ui, text, 10.5, color);
             });
         });
         ui.add_space(14.0);
@@ -68,7 +64,7 @@ impl ColdSortApp {
             if watched_exists {
                 ui::label(ui, "dossier détecté · seuls les fichiers à sa racine sont triés", 10.5, ui::MUTED);
             } else {
-                ui::label(ui, "dossier introuvable pour le moment · vérifiez le chemin", 10.5, ui::YELLOW);
+                ui::label(ui, "dossier introuvable pour le moment · vérifiez le chemin", 10.5, ui::TEXT_SOFT);
             }
         });
         if watched_changed {
@@ -202,7 +198,7 @@ impl ColdSortApp {
                         ui,
                         if enabled_local { "activée" } else { "désactivée" },
                         10.5,
-                        if enabled_local { ui::ACCENT } else { ui::MUTED },
+                        if enabled_local { ui::TEXT } else { ui::MUTED },
                     );
                 });
             });
@@ -270,10 +266,10 @@ impl ColdSortApp {
             });
             ui.add_space(6.0);
             if let Some(msg) = &probe_message {
-                let color = if probe_ok == Some(true) { ui::GREEN } else { ui::RED };
+                let color = if probe_ok == Some(true) { ui::TEXT_SOFT } else { ui::ACCENT_BRIGHT };
                 ui::label(ui, truncate_chars(msg, 88), 10.5, color);
             } else if ai_testing {
-                ui::label(ui, "connexion à ollama…", 10.5, ui::YELLOW);
+                ui::label(ui, "connexion à ollama…", 10.5, ui::TEXT_SOFT);
             } else {
                 ui::label(ui, "désactivée par défaut · aucun envoi cloud · adresse locale uniquement", 10.5, ui::MUTED);
             }
@@ -310,7 +306,7 @@ impl ColdSortApp {
             ui.horizontal(|ui| {
                 ui::section_title(ui, "dossiers cibles");
                 ui.add_space(2.0);
-                ui::chip(ui, &total.to_string(), ui::TEXT_SOFT, Color32::from_rgb(15, 26, 36), ui::BORDER);
+                ui::chip(ui, &total.to_string(), ui::MUTED, Color32::TRANSPARENT, ui::BORDER_SOFT);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui::button_small(ui, "+ ajouter", BtnKind::Secondary).clicked() {
                         add_clicked = true;
@@ -321,9 +317,6 @@ impl ColdSortApp {
             for (idx, target) in self.settings.targets.iter().enumerate() {
                 if let Some(a) = render_target_row(ui, idx, target, total) {
                     action = Some(a);
-                }
-                if idx + 1 < total {
-                    ui.add_space(6.0);
                 }
             }
             if total == 0 {

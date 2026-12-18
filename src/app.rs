@@ -16,7 +16,6 @@ use eframe::egui::{
     self, pos2, vec2, Align, Align2, Area, CentralPanel, Color32, ComboBox, Context, Event, FontId, Frame, Id,
     Layout, Margin, Order, Rect, ScrollArea, Sense, Stroke, Ui, UserData, ViewportCommand, Window,
 };
-use eframe::egui::text::{LayoutJob, TextFormat};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +25,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const HEADER_H: f32 = 66.0;
+const HEADER_H: f32 = 56.0;
 const FOOTER_H: f32 = 28.0;
 const PAGE_MARGIN: f32 = 32.0;
 const MAX_CONTENT_W: f32 = 1320.0;
@@ -97,41 +96,6 @@ struct ActiveJob {
     current: String,
     #[allow(dead_code)]
     started: Instant,
-}
-
-#[derive(Default)]
-struct AnimatedStats {
-    analyzed: f32,
-    moved: f32,
-    pending: f32,
-    errors: f32,
-    freed: f32,
-}
-
-impl AnimatedStats {
-    fn animate(&mut self, stats: &Stats, dt: f32) -> bool {
-        fn step(cur: &mut f32, target: f32, dt: f32, eps: f32) -> bool {
-            let diff = target - *cur;
-            if diff.abs() <= eps {
-                *cur = target;
-                return false;
-            }
-            *cur += diff * (1.0 - (-dt * 5.5).exp());
-            if (target - *cur).abs() <= eps {
-                *cur = target;
-                false
-            } else {
-                true
-            }
-        }
-        let mut moving = false;
-        moving |= step(&mut self.analyzed, stats.analyzed as f32, dt, 0.35);
-        moving |= step(&mut self.moved, stats.moved as f32, dt, 0.35);
-        moving |= step(&mut self.pending, stats.pending as f32, dt, 0.35);
-        moving |= step(&mut self.errors, stats.errors as f32, dt, 0.35);
-        moving |= step(&mut self.freed, stats.freed_bytes as f32, dt, 1.0);
-        moving
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,13 +282,6 @@ impl RuntimeStatus {
             RuntimeStatus::Simulation => "simulation",
         }
     }
-    fn color(self) -> Color32 {
-        match self {
-            RuntimeStatus::Active => ui::GREEN,
-            RuntimeStatus::Paused => ui::YELLOW,
-            RuntimeStatus::Simulation => ui::ACCENT,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -343,7 +300,6 @@ enum TargetAction {
 pub struct ColdSortApp {
     demo: bool,
     screen: Screen,
-    screen_since: Instant,
 
     settings: Settings,
     last_saved: Settings,
@@ -373,7 +329,6 @@ pub struct ColdSortApp {
 
     config_dirty: bool,
     config_dirty_since: Option<Instant>,
-    config_saved_at: Option<Instant>,
     watched_text: String,
     unsorted_text: String,
     picker: Option<FolderPicker>,
@@ -384,7 +339,6 @@ pub struct ColdSortApp {
     ai_probe_ok: Option<bool>,
     ai_models: Vec<String>,
 
-    anim: AnimatedStats,
     confirm_sort: bool,
 
     filter_text: String,
@@ -467,7 +421,6 @@ impl ColdSortApp {
         let mut app = Self {
             demo,
             screen,
-            screen_since: Instant::now(),
             settings,
             last_saved,
             config_path,
@@ -494,7 +447,6 @@ impl ColdSortApp {
             rx,
             config_dirty: false,
             config_dirty_since: None,
-            config_saved_at: Some(Instant::now()),
             watched_text,
             unsorted_text,
             picker: None,
@@ -504,7 +456,6 @@ impl ColdSortApp {
             ai_probe_message: None,
             ai_probe_ok: None,
             ai_models: Vec::new(),
-            anim: AnimatedStats::default(),
             confirm_sort: false,
             filter_text: String::new(),
             filter_method: None,
@@ -540,10 +491,7 @@ impl ColdSortApp {
     }
 
     fn set_screen(&mut self, screen: Screen) {
-        if self.screen != screen {
-            self.screen = screen;
-            self.screen_since = Instant::now();
-        }
+        self.screen = screen;
     }
 
     fn refresh_history(&mut self) {
@@ -609,7 +557,6 @@ impl ColdSortApp {
         if self.demo {
             self.config_dirty = false;
             self.config_dirty_since = None;
-            self.config_saved_at = Some(Instant::now());
             self.last_saved = self.settings.clone();
             return;
         }
@@ -619,7 +566,6 @@ impl ColdSortApp {
             Ok(()) => {
                 self.config_dirty = false;
                 self.config_dirty_since = None;
-                self.config_saved_at = Some(Instant::now());
                 let changed = old != self.settings;
                 self.last_saved = self.settings.clone();
                 if changed {
@@ -668,10 +614,6 @@ impl ColdSortApp {
         } else {
             RuntimeStatus::Paused
         }
-    }
-
-    fn status_pulse_active(&self) -> bool {
-        matches!(self.current_status(), RuntimeStatus::Active | RuntimeStatus::Simulation)
     }
 
     fn handle_event(&mut self, ev: JobEvent) {
@@ -927,7 +869,7 @@ impl ColdSortApp {
             }
             return;
         }
-        if req.started.elapsed() >= Duration::from_millis(2700) {
+        if req.started.elapsed() >= Duration::from_millis(1000) {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(UserData::default()));
             req.requested = true;
             req.requested_at = Some(Instant::now());
