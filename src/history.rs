@@ -260,6 +260,23 @@ impl History {
         Ok(n > 0)
     }
 
+    /// Vide définitivement l'historique (décisions et empreintes perceptives).
+    pub fn clear(&self) -> Result<usize, String> {
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|e| format!("préparation de l'effacement : {e}"))?;
+        let n = tx
+            .execute("DELETE FROM history", [])
+            .map_err(|e| format!("suppression des décisions : {e}"))?;
+        tx.execute("DELETE FROM image_phash", [])
+            .map_err(|e| format!("suppression des empreintes : {e}"))?;
+        let _ = tx.execute("DELETE FROM sqlite_sequence WHERE name = 'history'", []);
+        tx.commit()
+            .map_err(|e| format!("finalisation de l'effacement : {e}"))?;
+        Ok(n)
+    }
+
     /// Dernier déplacement actif ayant la même empreinte (pour la détection de doublons).
     pub fn find_active_by_hash(&self, hash: &str) -> Result<Option<HistoryEntry>, String> {
         self.conn
@@ -476,6 +493,32 @@ mod tests {
         let counts = h.daily_counts(7).unwrap();
         assert_eq!(counts.len(), 7);
         assert_eq!(counts.last().unwrap().1, 1);
+    }
+
+    #[test]
+    fn efface_tout_l_historique_et_le_reutilise() {
+        let h = History::open_in_memory().unwrap();
+        h.insert(&sample("a.pdf", Status::Moved, Some("a"), 10))
+            .unwrap();
+        h.insert(&sample("b.pdf", Status::Simulated, None, 20))
+            .unwrap();
+        assert_eq!(h.clear().unwrap(), 2);
+        assert!(h.all().unwrap().is_empty());
+        assert_eq!(h.stats().unwrap().analyzed, 0);
+        assert_eq!(
+            h.daily_counts(7)
+                .unwrap()
+                .iter()
+                .map(|(_, c)| *c)
+                .sum::<u64>(),
+            0
+        );
+        // L'historique reste utilisable après l'effacement.
+        let e = h
+            .insert(&sample("c.pdf", Status::Moved, Some("c"), 30))
+            .unwrap();
+        assert_eq!(h.all().unwrap().len(), 1);
+        assert_eq!(e.file_name, "c.pdf");
     }
 
     #[test]

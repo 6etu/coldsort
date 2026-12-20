@@ -23,6 +23,8 @@ impl ColdSortApp {
         let mut export_json_clicked = false;
         let mut batch_undo_clicked = false;
         let mut clear_selection_clicked = false;
+        let mut clear_history_clicked = false;
+        let total_count = self.entries.len();
 
         // Titre
         ui.horizontal(|ui| {
@@ -32,14 +34,24 @@ impl ColdSortApp {
                 ui::label(ui, "journal des décisions · double-clic pour ouvrir · chaque déplacement est réversible", 11.5, ui::MUTED);
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-if ui::button(ui, "exporter csv", BtnKind::Secondary, 34.0).clicked() {
-                        export_clicked = true;
-                    }
-                    ui.add_space(6.0);
-                    if ui::button(ui, "json", BtnKind::Secondary, 34.0).clicked() {
-                        export_json_clicked = true;
-                    }
-            });
+                        let busy = self.active_job.is_some() || self.undo_running;
+                        ui.add_enabled_ui(total_count > 0 && !busy, |ui| {
+                            if ui::button(ui, "effacer l'historique", BtnKind::Danger, 34.0)
+                                .on_hover_text("supprimer définitivement toutes les décisions")
+                                .clicked()
+                            {
+                                clear_history_clicked = true;
+                            }
+                        });
+                        ui.add_space(6.0);
+                        if ui::button(ui, "json", BtnKind::Secondary, 34.0).clicked() {
+                            export_json_clicked = true;
+                        }
+                        ui.add_space(6.0);
+                        if ui::button(ui, "exporter csv", BtnKind::Secondary, 34.0).clicked() {
+                            export_clicked = true;
+                        }
+                    });
         });
         ui.add_space(12.0);
 
@@ -55,7 +67,6 @@ if ui::button(ui, "exporter csv", BtnKind::Secondary, 34.0).clicked() {
             .collect();
         let filtered_count =
             filter_entries(&self.entries, &filter_text, filter_method, filter_status).len();
-        let total_count = self.entries.len();
         let undo_running = self.undo_running;
 
         Frame::new()
@@ -360,6 +371,9 @@ if ui::button(ui, "exporter csv", BtnKind::Secondary, 34.0).clicked() {
         }
         if export_json_clicked {
             self.export_history_json();
+        }
+        if clear_history_clicked {
+            self.clear_history_confirm = true;
         }
     }
 }

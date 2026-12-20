@@ -12,6 +12,7 @@ impl ColdSortApp {
             || self.target_delete_confirm.is_some()
             || self.preview_open
             || self.config_import_open
+            || self.clear_history_confirm
     }
 
     pub(super) fn render_modals(&mut self, ctx: &Context) {
@@ -34,6 +35,7 @@ impl ColdSortApp {
         self.render_target_editor(ctx);
         self.render_picker(ctx);
         self.render_delete_confirm(ctx);
+        self.render_clear_history_modal(ctx);
     }
 
     pub(super) fn render_preview_modal(&mut self, ctx: &Context) {
@@ -787,6 +789,66 @@ impl ColdSortApp {
             self.target_delete_confirm = None;
         } else if close {
             self.target_delete_confirm = None;
+        }
+    }
+
+    pub(super) fn render_clear_history_modal(&mut self, ctx: &Context) {
+        if !self.clear_history_confirm {
+            return;
+        }
+        let count = self.entries.len();
+        let mut close = false;
+        let mut confirm = false;
+        Window::new("clear_history_confirm")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .order(Order::Foreground)
+            .frame(ui::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(480.0);
+                ui::label(ui, "effacer l'historique", 17.0, ui::TEXT);
+                ui.add_space(8.0);
+                ui::label(
+                    ui,
+                    &format!("{count} décisions seront définitivement supprimées."),
+                    12.5,
+                    ui::TEXT_SOFT,
+                );
+                ui.add_space(4.0);
+                ui::label(
+                    ui,
+                    "Les fichiers déjà déplacés ne seront pas replacés. Cette action est irréversible.",
+                    11.0,
+                    ui::MUTED,
+                );
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui::button(ui, "effacer", BtnKind::Danger, 32.0).clicked() {
+                            confirm = true;
+                        }
+                        if ui::button(ui, "annuler", BtnKind::Ghost, 32.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if confirm {
+            match self.history.clear() {
+                Ok(n) => {
+                    let noun = if n == 1 { "décision" } else { "décisions" };
+                    self.entries.clear();
+                    self.selected.clear();
+                    self.refresh_history();
+                    self.toast(format!("{n} {noun} supprimées"), ToastKind::Success);
+                }
+                Err(e) => self.toast(format!("effacement impossible : {e}"), ToastKind::Error),
+            }
+            self.clear_history_confirm = false;
+        } else if close {
+            self.clear_history_confirm = false;
         }
     }
 

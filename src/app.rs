@@ -368,6 +368,7 @@ pub struct ColdSortApp {
     ai_models: Vec<String>,
 
     confirm_sort: bool,
+    clear_history_confirm: bool,
 
     filter_text: String,
     filter_method: Option<Method>,
@@ -502,6 +503,7 @@ impl ColdSortApp {
             ai_probe_ok: None,
             ai_models: Vec::new(),
             confirm_sort: false,
+            clear_history_confirm: false,
             filter_text: String::new(),
             filter_method: None,
             filter_status: None,
