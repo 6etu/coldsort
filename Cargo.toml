@@ -1,6 +1,6 @@
 [package]
 name = "coldsort"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Tri intelligent, local et réversible du dossier Téléchargements"
 license = "MIT"
@@ -15,6 +15,7 @@ dirs = "5.0"
 eframe = { version = "0.31.1", default-features = false, features = ["glow", "x11", "default_fonts"] }
 image = { version = "0.25.5", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 pdf-extract = "0.7.12"
+notify = "8.2"
 quick-xml = "0.37.2"
 rusqlite = { version = "0.32.1", features = ["bundled"] }
 serde = { version = "1.0", features = ["derive"] }
