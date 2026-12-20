@@ -14,4 +14,5 @@ pub mod extractor;
 pub mod history;
 pub mod model;
 pub mod ollama;
+mod tray;
 pub mod ui;

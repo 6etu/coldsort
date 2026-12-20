@@ -18,6 +18,27 @@ impl eframe::App for ColdSortApp {
             }
         }
         self.handle_screenshot_events(ctx);
+
+        if let Some(action) = self.tray.as_mut().and_then(|t| t.poll()) {
+            match action {
+                crate::tray::TrayAction::Show => {
+                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                crate::tray::TrayAction::Quit => {
+                    self.quit_requested = true;
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
+                }
+            }
+        }
+
+        let hide_on_close =
+            !self.quit_requested && self.screenshot.is_none() && self.tray.is_some();
+        if ctx.input(|i| i.viewport().close_requested()) && hide_on_close {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        }
+
         if let Some(t) = &self.toast {
             if t.at.elapsed() > Duration::from_secs(5) {
                 self.toast = None;

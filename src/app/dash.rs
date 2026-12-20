@@ -38,7 +38,7 @@ impl ColdSortApp {
                 pos2(r.left(), r.bottom() - 0.5),
                 pos2(r.right(), r.bottom() - 0.5),
             ],
-            Stroke::new(1.0_f32, ui::BORDER_SOFT),
+            Stroke::new(1.0_f32, ui::BORDER),
         );
         if let Some(s) = go {
             self.set_screen(s);
@@ -74,7 +74,7 @@ impl ColdSortApp {
                 pos2(r.left(), r.top() + 0.5),
                 pos2(r.right(), r.top() + 0.5),
             ],
-            Stroke::new(1.0_f32, ui::BORDER_SOFT),
+            Stroke::new(1.0_f32, ui::BORDER),
         );
     }
 

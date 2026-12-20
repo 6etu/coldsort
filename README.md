@@ -164,6 +164,10 @@ enabled = true
 
 Le réglage « démarrage automatique » écrit une entrée dans le `Run` de l'utilisateur courant sous Windows (`HKCU\...\Run`), ou dans `~/.config/autostart` sous Linux. Aucun droit d'administrateur n'est nécessaire ; si le binaire est déplacé ou remplacé, le bouton « mettre à jour le chemin » réécrit l'entrée.
 
+### Barre des tâches et fermeture
+
+Sur Windows et Linux, ColdSort ajoute une icône dans la barre des tâches. Un clic gauche (ou « Ouvrir ColdSort » dans le menu) restaure la fenêtre ; le clic droit ouvre le menu, avec « Quitter » pour terminer l'application. Fermer la fenêtre avec la croix ne la quitte pas : elle se masque dans la barre des tâches. Sous macOS, l'icône de barre d'activité n'est pas gérée et la fermeture de la fenêtre quitte l'application.
+
 ### Dossiers cibles par défaut
 
 | dossier | famille (`kind`) | contenu typique |

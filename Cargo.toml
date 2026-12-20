@@ -1,6 +1,6 @@
 [package]
 name = "coldsort"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Tri intelligent, local et réversible du dossier Téléchargements"
 license = "MIT"
@@ -24,6 +24,7 @@ sha2 = "0.10"
 toml = "0.8.19"
 ureq = { version = "2.12.1", default-features = false, features = ["json"] }
 zip = { version = "=2.2.2", default-features = false, features = ["deflate"] }
+tray-icon = "0.28.0"
 
 [profile.release]
 opt-level = 3

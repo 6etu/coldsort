@@ -19,7 +19,7 @@ pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(255, 255, 255);
 pub const TEXT: Color32 = Color32::from_rgb(232, 232, 232);
 pub const TEXT_SOFT: Color32 = Color32::from_rgb(176, 176, 176);
 pub const MUTED: Color32 = Color32::from_rgb(122, 122, 122);
-pub const MUTED_2: Color32 = Color32::from_rgb(76, 76, 76);
+pub const MUTED_2: Color32 = Color32::from_rgb(84, 84, 84);
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
@@ -432,6 +432,14 @@ pub fn nav_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
         MUTED
     };
     let painter = ui.painter();
+    let bg = if hovered || active {
+        Color32::from_rgb(16, 16, 16)
+    } else {
+        Color32::TRANSPARENT
+    };
+    if bg != Color32::TRANSPARENT {
+        painter.rect_filled(rect, 2.0, bg);
+    }
     painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
     if active {
         painter.line_segment(
@@ -439,7 +447,7 @@ pub fn nav_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
                 pos2(rect.left() + 8.0, rect.bottom() - 1.0),
                 pos2(rect.right() - 8.0, rect.bottom() - 1.0),
             ],
-            Stroke::new(1.5_f32, ACCENT),
+            Stroke::new(2.0_f32, ACCENT),
         );
     }
     if hovered {

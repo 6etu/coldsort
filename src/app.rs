@@ -369,6 +369,8 @@ pub struct ColdSortApp {
 
     confirm_sort: bool,
     clear_history_confirm: bool,
+    tray: Option<crate::tray::TrayManager>,
+    quit_requested: bool,
 
     filter_text: String,
     filter_method: Option<Method>,
@@ -504,6 +506,12 @@ impl ColdSortApp {
             ai_models: Vec::new(),
             confirm_sort: false,
             clear_history_confirm: false,
+            tray: if screenshot.is_none() {
+                crate::tray::TrayManager::new()
+            } else {
+                None
+            },
+            quit_requested: false,
             filter_text: String::new(),
             filter_method: None,
             filter_status: None,
