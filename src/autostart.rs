@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "windows")]
-const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg(target_os = "windows")]
 const RUN_VALUE: &str = "ColdSort";
 #[cfg(target_os = "linux")]
