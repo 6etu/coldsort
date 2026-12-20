@@ -1,5 +1,6 @@
-use super::*;
 use super::launch::*;
+use super::*;
+use std::fs;
 
 impl ColdSortApp {
     // ------------------------------------------------------------------ modales
@@ -9,6 +10,8 @@ impl ColdSortApp {
             || self.target_editor.is_some()
             || self.picker.is_some()
             || self.target_delete_confirm.is_some()
+            || self.preview_open
+            || self.config_import_open
     }
 
     pub(super) fn render_modals(&mut self, ctx: &Context) {
@@ -20,14 +23,373 @@ impl ColdSortApp {
             .fixed_pos(pos2(0.0, 0.0))
             .show(ctx, |ui| {
                 let rect = ctx.screen_rect();
-                ui.painter().rect_filled(rect, 0.0, Color32::from_black_alpha(160));
+                ui.painter()
+                    .rect_filled(rect, 0.0, Color32::from_black_alpha(160));
                 ui.allocate_rect(rect, Sense::click());
             });
 
         self.render_confirm_sort(ctx);
+        self.render_preview_modal(ctx);
+        self.render_import_config(ctx);
         self.render_target_editor(ctx);
         self.render_picker(ctx);
         self.render_delete_confirm(ctx);
+    }
+
+    pub(super) fn render_preview_modal(&mut self, ctx: &Context) {
+        if !self.preview_open {
+            return;
+        }
+        let entries = std::mem::take(&mut self.preview_entries);
+        let mut selected = std::mem::take(&mut self.preview_selected);
+        let mut close = false;
+        let mut toggle: Option<i64> = None;
+        let mut select_all_toggle = false;
+        let mut execute = false;
+
+        Window::new("preview_plan")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .order(Order::Foreground)
+            .frame(ui::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(1120.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui::label(ui, "aperçu du plan de tri", 18.0, ui::TEXT);
+                        ui.add_space(2.0);
+                        ui::label(
+                            ui,
+                            format!(
+                                "{} fichier(s) simulé(s) · rien n'est déplacé avant validation",
+                                entries.len()
+                            ),
+                            11.0,
+                            ui::MUTED,
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui::button_small(ui, "fermer", BtnKind::Ghost).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                if entries.is_empty() {
+                    ui::label(ui, "le plan est vide", 12.0, ui::TEXT_SOFT);
+                    ui.add_space(8.0);
+                    if ui::button(ui, "fermer", BtnKind::Secondary, 32.0).clicked() {
+                        close = true;
+                    }
+                    return;
+                }
+
+                let selected_count = selected.len();
+                ui.horizontal(|ui| {
+                    ui::label(
+                        ui,
+                        &format!("{selected_count} sélectionné(s)"),
+                        11.0,
+                        ui::TEXT_SOFT,
+                    );
+                    ui.add_space(8.0);
+                    if ui::button_small(
+                        ui,
+                        if selected_count == entries.len() {
+                            "tout désélectionner"
+                        } else {
+                            "tout sélectionner"
+                        },
+                        BtnKind::Ghost,
+                    )
+                    .clicked()
+                    {
+                        select_all_toggle = true;
+                    }
+                    ui.add_space(8.0);
+                    if ui::button(ui, "exécuter la sélection", BtnKind::Primary, 32.0).clicked() {
+                        execute = true;
+                    }
+                });
+                ui.add_space(8.0);
+
+                let avail = ui.available_width();
+                let cb_w = 22.0;
+                let size_w = 82.0;
+                let method_w = 74.0;
+                let gap = 10.0;
+                let file_w = (avail * 0.30).max(180.0);
+                let dest_w = (avail * 0.28).max(180.0);
+                let reason_w =
+                    (avail - file_w - dest_w - size_w - method_w - cb_w - gap * 6.0).max(180.0);
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    cell(ui, cb_w, |ui| {
+                        ui::label(ui, "", 10.0, ui::MUTED_2);
+                    });
+                    cell(ui, file_w, |ui| {
+                        ui::label(ui, "fichier", 10.0, ui::MUTED);
+                    });
+                    cell(ui, dest_w, |ui| {
+                        ui::label(ui, "destination", 10.0, ui::MUTED);
+                    });
+                    cell(ui, reason_w, |ui| {
+                        ui::label(ui, "explication", 10.0, ui::MUTED);
+                    });
+                    cell(ui, size_w, |ui| {
+                        ui::label(ui, "taille", 10.0, ui::MUTED);
+                    });
+                    cell(ui, method_w, |ui| {
+                        ui::label(ui, "méthode", 10.0, ui::MUTED);
+                    });
+                });
+                ui.add_space(4.0);
+                ui::hsep(ui, avail);
+                ui.add_space(2.0);
+
+                let height = ui.available_height().min(520.0).max(180.0);
+                ScrollArea::vertical()
+                    .id_salt("preview_scroll")
+                    .max_height(height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_width(avail);
+                        for e in &entries {
+                            let is_selected = selected.contains(&e.id);
+                            let row_rect = Rect::from_min_size(ui.cursor().min, vec2(avail, 44.0));
+                            let hovered = ui
+                                .ctx()
+                                .pointer_hover_pos()
+                                .map(|p| row_rect.contains(p))
+                                .unwrap_or(false);
+                            if is_selected {
+                                ui.painter().rect_filled(
+                                    row_rect,
+                                    0.0,
+                                    Color32::from_rgb(30, 30, 30),
+                                );
+                                ui.painter().rect_filled(
+                                    Rect::from_min_size(row_rect.min, vec2(2.0, row_rect.height())),
+                                    0.0,
+                                    ui::TEXT_SOFT,
+                                );
+                            } else if hovered {
+                                ui.painter().rect_filled(row_rect, 0.0, ui::ROW_HOVER);
+                            }
+                            ui.allocate_ui_with_layout(
+                                vec2(avail, 44.0),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    cell(ui, cb_w, |ui| {
+                                        let state = if is_selected {
+                                            CheckState::Checked
+                                        } else {
+                                            CheckState::Unchecked
+                                        };
+                                        if ui::check_box(ui, state, true) {
+                                            toggle = Some(e.id);
+                                        }
+                                    });
+                                    cell(ui, file_w, |ui| {
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 1.0;
+                                            let name = truncate_chars(&e.file_name, 42);
+                                            ui.add(
+                                                egui::Label::new(ui::mono(name, 12.0, ui::TEXT))
+                                                    .truncate(),
+                                            )
+                                            .on_hover_text(e.explanation.clone());
+                                            let dest_name = Path::new(&e.dest_path)
+                                                .file_name()
+                                                .map(|n| n.to_string_lossy().to_string())
+                                                .unwrap_or_default();
+                                            if dest_name != e.file_name {
+                                                let rename = truncate_chars(&dest_name, 42);
+                                                ui.add(
+                                                    egui::Label::new(ui::mono(
+                                                        &rename,
+                                                        10.0,
+                                                        ui::TEXT_SOFT,
+                                                    ))
+                                                    .truncate(),
+                                                )
+                                                .on_hover_text(format!("→ {rename}"));
+                                            }
+                                        });
+                                    });
+                                    cell(ui, dest_w, |ui| {
+                                        let dest_name = Path::new(&e.dest_path)
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_default();
+                                        let text = format!(
+                                            "{}/{}",
+                                            tail_components(&e.dest_dir, 2),
+                                            dest_name
+                                        );
+                                        ui.add(
+                                            egui::Label::new(ui::mono(
+                                                truncate_chars(&text, 40),
+                                                11.0,
+                                                ui::TEXT_SOFT,
+                                            ))
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(format!("{} → {}", e.dest_dir, e.dest_path));
+                                    });
+                                    cell(ui, reason_w, |ui| {
+                                        ui.add(
+                                            egui::Label::new(ui::mono(
+                                                truncate_chars(&e.explanation, 90),
+                                                10.0,
+                                                ui::MUTED,
+                                            ))
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(e.explanation.clone());
+                                    });
+                                    cell(ui, size_w, |ui| {
+                                        ui::label(
+                                            ui,
+                                            format_bytes_fr(e.file_size as f64),
+                                            10.5,
+                                            ui::TEXT_SOFT,
+                                        );
+                                    });
+                                    cell(ui, method_w, |ui| {
+                                        method_chip(ui, e.method);
+                                    });
+                                },
+                            );
+                            let sep_y = row_rect.bottom() - 0.5;
+                            ui.painter().line_segment(
+                                [pos2(row_rect.left(), sep_y), pos2(row_rect.right(), sep_y)],
+                                Stroke::new(1.0_f32, ui::BORDER_SOFT),
+                            );
+                        }
+                    });
+            });
+
+        if let Some(id) = toggle {
+            if !selected.remove(&id) {
+                selected.insert(id);
+            }
+        }
+        if select_all_toggle {
+            if selected.len() == entries.len() {
+                selected.clear();
+            } else {
+                selected = entries.iter().map(|e| e.id).collect();
+            }
+        }
+        if close {
+            self.preview_open = false;
+        }
+        if execute {
+            let paths: Vec<PathBuf> = entries
+                .iter()
+                .filter(|e| selected.contains(&e.id))
+                .map(|e| PathBuf::from(&e.source_path))
+                .collect();
+            if paths.is_empty() {
+                self.toast("sélection vide", ToastKind::Warn);
+            } else {
+                self.start_plan(paths);
+            }
+        }
+        self.preview_entries = entries;
+        self.preview_selected = selected;
+    }
+
+    pub(super) fn render_import_config(&mut self, ctx: &Context) {
+        if !self.config_import_open {
+            return;
+        }
+        let mut path_text = self.config_import_path.clone();
+        let mut close = false;
+        let mut import = false;
+
+        Window::new("import_config")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .order(Order::Foreground)
+            .frame(ui::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(640.0);
+                ui.horizontal(|ui| {
+                    ui::label(ui, "importer une configuration", 18.0, ui::TEXT);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui::button_small(ui, "x", BtnKind::Ghost).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+                ui::label(
+                    ui,
+                    "Le fichier TOML remplace la configuration courante (dossiers, règles, IA, démarrage automatique).",
+                    11.5,
+                    ui::TEXT_SOFT,
+                );
+                ui.add_space(10.0);
+                field_label(ui, "chemin du fichier .toml");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui::text_input(ui, &mut path_text, "C:/Users/.../config.toml", ui.available_width() - 110.0);
+                    if ui::button(ui, "importer", BtnKind::Primary, 32.0).clicked() {
+                        import = true;
+                    }
+                });
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui::button(ui, "annuler", BtnKind::Ghost, 32.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+
+        if import {
+            match fs::read_to_string(&path_text) {
+                Ok(text) => match toml::from_str::<Settings>(&text) {
+                    Ok(mut imported) => {
+                        imported.normalize();
+                        self.settings = imported;
+                        self.save_config_now();
+                        if self.last_saved == self.settings {
+                            self.refresh_history();
+                            self.refresh_pending_async();
+                            self.toast("configuration importée", ToastKind::Success);
+                        } else {
+                            self.toast(
+                                "la configuration n'a pas pu être enregistrée",
+                                ToastKind::Error,
+                            );
+                        }
+                        close = true;
+                    }
+                    Err(e) => self.toast(
+                        format!("configuration TOML invalide : {e}"),
+                        ToastKind::Error,
+                    ),
+                },
+                Err(e) => self.toast(
+                    format!("lecture de la configuration impossible : {e}"),
+                    ToastKind::Error,
+                ),
+            }
+        }
+        if close {
+            self.config_import_open = false;
+        }
+        self.config_import_path = path_text;
     }
 
     pub(super) fn render_confirm_sort(&mut self, ctx: &Context) {
@@ -185,7 +547,7 @@ impl ColdSortApp {
                     ui::checkbox_row(ui, &mut ed.enabled, "dossier actif", true);
                 });
                 ui.add_space(4.0);
-                ui::label(ui, "0 mo = pas de limite · les critères renseignés se cumulent (ET), les valeurs d'une liste sont alternatives (OU)", 10.0, ui::MUTED_2);
+                ui::label(ui, "0 mo = pas de limite · les critères renseignés se cumulent (ET), les valeurs d'une liste sont alternatives (OU) · motifs * et ? acceptés", 10.0, ui::MUTED_2);
                 if let Some(err) = &ed.error {
                     ui.add_space(6.0);
                     ui::label(ui, err, 11.0, ui::ACCENT_BRIGHT);
@@ -273,14 +635,24 @@ impl ColdSortApp {
                 let avail = ui.available_width();
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    let resp = ui::text_input(ui, &mut picker.path_text, "chemin du dossier", avail - 76.0);
+                    let resp = ui::text_input(
+                        ui,
+                        &mut picker.path_text,
+                        "chemin du dossier",
+                        avail - 76.0,
+                    );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui::button(ui, "aller", BtnKind::Secondary, 32.0).clicked() || enter {
                         navigate_to = Some(PathBuf::from(picker.path_text.trim()));
                     }
                 });
                 ui.add_space(6.0);
-                ui::label(ui, &format!("dossier courant : {}", picker.current.display()), 10.5, ui::MUTED);
+                ui::label(
+                    ui,
+                    &format!("dossier courant : {}", picker.current.display()),
+                    10.5,
+                    ui::MUTED,
+                );
                 if let Some(err) = &picker.error {
                     ui::label(ui, err, 10.5, ui::ACCENT_BRIGHT);
                 }
@@ -308,7 +680,10 @@ impl ColdSortApp {
                                     ui.add_space(8.0);
                                 } else {
                                     for path in &picker.entries {
-                                        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                        let name = path
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_default();
                                         if folder_row(ui, "▸", &name, false) {
                                             navigate_to = Some(path.clone());
                                         }
@@ -363,7 +738,9 @@ impl ColdSortApp {
     }
 
     pub(super) fn render_delete_confirm(&mut self, ctx: &Context) {
-        let Some(idx) = self.target_delete_confirm else { return };
+        let Some(idx) = self.target_delete_confirm else {
+            return;
+        };
         let name = self
             .settings
             .targets

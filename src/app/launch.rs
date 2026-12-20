@@ -5,6 +5,7 @@ impl eframe::App for ColdSortApp {
         while let Ok(ev) = self.rx.try_recv() {
             self.handle_event(ev);
         }
+        self.handle_shortcuts(ctx);
         if self.history_dirty {
             self.history_dirty = false;
             self.refresh_history();
@@ -31,17 +32,23 @@ impl eframe::App for ColdSortApp {
                 ui::paint_background(ui);
                 self.render_header(ui);
                 let content_h = (ui.available_height() - FOOTER_H).max(120.0);
-                ui.allocate_ui_with_layout(vec2(ui.available_width(), content_h), Layout::top_down(Align::Min), |ui| {
-                    match screen {
-                        Screen::Dashboard => self.render_page_scroll(ui, Screen::Dashboard, |app, ui| {
-                            app.render_dashboard_content(ui);
-                        }),
-                        Screen::Configuration => self.render_page_scroll(ui, Screen::Configuration, |app, ui| {
-                            app.render_configuration_content(ui);
-                        }),
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), content_h),
+                    Layout::top_down(Align::Min),
+                    |ui| match screen {
+                        Screen::Dashboard => {
+                            self.render_page_scroll(ui, Screen::Dashboard, |app, ui| {
+                                app.render_dashboard_content(ui);
+                            })
+                        }
+                        Screen::Configuration => {
+                            self.render_page_scroll(ui, Screen::Configuration, |app, ui| {
+                                app.render_configuration_content(ui);
+                            })
+                        }
                         Screen::History => self.render_history_fixed(ui),
-                    }
-                });
+                    },
+                );
                 self.render_footer(ui);
             });
 
@@ -49,7 +56,11 @@ impl eframe::App for ColdSortApp {
         self.render_toast(ctx);
         self.handle_screenshot_request(ctx);
 
-        if self.screenshot.is_some() || self.active_job.is_some() || self.ai_testing || self.config_dirty {
+        if self.screenshot.is_some()
+            || self.active_job.is_some()
+            || self.ai_testing
+            || self.config_dirty
+        {
             ctx.request_repaint_after(Duration::from_millis(50));
         } else if self.toast.is_some() {
             ctx.request_repaint_after(Duration::from_millis(200));
@@ -68,10 +79,14 @@ impl eframe::App for ColdSortApp {
 // ---------------------------------------------------------------------- helpers UI
 
 pub(super) fn cell(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
-    ui.allocate_ui_with_layout(vec2(width, 22.0), Layout::left_to_right(Align::Center), |ui| {
-        ui.set_width(width);
-        add(ui);
-    });
+    ui.allocate_ui_with_layout(
+        vec2(width, 22.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_width(width);
+            add(ui);
+        },
+    );
 }
 
 pub(super) fn field_label(ui: &mut Ui, text: &str) {
@@ -152,8 +167,16 @@ pub(super) fn conditions_summary(t: &TargetFolder) -> String {
         parts.push(format!("mime {}", shown.join(", ")));
     }
     if t.min_size_mb > 0.0 || t.max_size_mb > 0.0 {
-        let min = if t.min_size_mb > 0.0 { fmt_mb(t.min_size_mb) } else { "0".into() };
-        let max = if t.max_size_mb > 0.0 { fmt_mb(t.max_size_mb) } else { "∞".into() };
+        let min = if t.min_size_mb > 0.0 {
+            fmt_mb(t.min_size_mb)
+        } else {
+            "0".into()
+        };
+        let max = if t.max_size_mb > 0.0 {
+            fmt_mb(t.max_size_mb)
+        } else {
+            "∞".into()
+        };
         parts.push(format!("taille {min}–{max} Mo"));
     }
     if parts.is_empty() {
@@ -163,13 +186,23 @@ pub(super) fn conditions_summary(t: &TargetFolder) -> String {
     }
 }
 
-pub(super) fn render_target_row(ui: &mut Ui, idx: usize, target: &TargetFolder, total: usize) -> Option<TargetAction> {
+pub(super) fn render_target_row(
+    ui: &mut Ui,
+    idx: usize,
+    target: &TargetFolder,
+    total: usize,
+) -> Option<TargetAction> {
     let mut action: Option<TargetAction> = None;
     let enabled = target.enabled;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui::chip(ui, target.kind.label_fr(), ui::TEXT_SOFT);
-        ui::label(ui, truncate_chars(&target.name, 26), 12.5, if enabled { ui::TEXT } else { ui::MUTED });
+        ui::label(
+            ui,
+            truncate_chars(&target.name, 26),
+            12.5,
+            if enabled { ui::TEXT } else { ui::MUTED },
+        );
         if target.has_explicit_criteria() {
             ui::chip(ui, "règle explicite", ui::TEXT_SOFT);
         }
@@ -194,10 +227,18 @@ pub(super) fn render_target_row(ui: &mut Ui, idx: usize, target: &TargetFolder, 
         });
     });
     let path_s = truncate_chars(&target.path.display().to_string(), 84);
-    ui.add(egui::Label::new(ui::mono(path_s, 10.5, ui::MUTED)).truncate()).on_hover_text(target.path.display().to_string());
+    ui.add(egui::Label::new(ui::mono(path_s, 10.5, ui::MUTED)).truncate())
+        .on_hover_text(target.path.display().to_string());
     let cond = conditions_summary(target);
-    ui.add(egui::Label::new(ui::mono(format!("conditions  {}", truncate_chars(&cond, 96)), 10.5, ui::TEXT_SOFT)).truncate())
-        .on_hover_text(cond);
+    ui.add(
+        egui::Label::new(ui::mono(
+            format!("conditions  {}", truncate_chars(&cond, 96)),
+            10.5,
+            ui::TEXT_SOFT,
+        ))
+        .truncate(),
+    )
+    .on_hover_text(cond);
     if idx + 1 < total {
         ui.add_space(7.0);
         ui::hsep(ui, ui.available_width());
@@ -212,7 +253,13 @@ pub(super) fn folder_row(ui: &mut Ui, prefix: &str, name: &str, is_parent: bool)
     if hovered {
         ui.painter().rect_filled(rect, 4.0, ui::ROW_HOVER);
     }
-    let color = if is_parent { ui::MUTED } else if hovered { ui::TEXT } else { ui::TEXT_SOFT };
+    let color = if is_parent {
+        ui::MUTED
+    } else if hovered {
+        ui::TEXT
+    } else {
+        ui::TEXT_SOFT
+    };
     ui.painter().text(
         pos2(rect.left() + 8.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -247,9 +294,46 @@ pub(super) fn info_row(ui: &mut Ui, label: &str, value: &str, value_color: Color
     ui.add_space(1.0);
 }
 
+/// Ouvre un fichier ou un dossier dans l'explorateur système.
+pub(super) fn open_path(path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let target = path.display().to_string();
+        std::process::Command::new("explorer")
+            .arg(format!("/select,\"{target}\""))
+            .spawn()
+            .map_err(|e| format!("ouverture de l'explorateur : {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("ouverture du navigateur de fichiers : {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("ouverture du Finder : {e}"))?;
+        Ok(())
+    }
+}
+
 pub(super) fn path_starts_with(dest_dir: &str, target: &Path) -> bool {
-    let d = dest_dir.replace('\\', "/").trim_end_matches('/').to_string();
-    let t = target.display().to_string().replace('\\', "/").trim_end_matches('/').to_string();
+    let d = dest_dir
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string();
+    let t = target
+        .display()
+        .to_string()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string();
     if t.is_empty() {
         return false;
     }
@@ -305,7 +389,8 @@ pub(super) fn filter_entries<'a>(
 pub(super) fn save_color_image(image: &egui::ColorImage, path: &Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).map_err(|e| format!("création du dossier de capture : {e}"))?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("création du dossier de capture : {e}"))?;
         }
     }
     let [w, h] = image.size;

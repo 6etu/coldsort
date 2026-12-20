@@ -4,6 +4,7 @@
 //! est indépendant de l'interface et couvert par des tests unitaires.
 
 pub mod app;
+pub mod autostart;
 pub mod classifier;
 pub mod config;
 pub mod demo;

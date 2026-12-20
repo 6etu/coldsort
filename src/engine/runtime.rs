@@ -1,6 +1,8 @@
 //! Exécution en arrière-plan : workers, annulation et surveillance continue.
 
+use super::run_paths;
 use super::*;
+use notify::{RecursiveMode, Watcher};
 
 /// Rapport d'annulation (un fichier ou un lot).
 
@@ -35,13 +37,18 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             }
             Err(e) => {
                 report.failed += 1;
-                report.messages.push(format!("lecture de l'entrée #{id} impossible : {e}"));
+                report
+                    .messages
+                    .push(format!("lecture de l'entrée #{id} impossible : {e}"));
                 continue;
             }
         };
         if !entry.is_undoable() {
             report.failed += 1;
-            report.messages.push(format!("« {} » n'est pas un déplacement annulable", entry.file_name));
+            report.messages.push(format!(
+                "« {} » n'est pas un déplacement annulable",
+                entry.file_name
+            ));
             continue;
         }
         let dest_path = PathBuf::from(&entry.dest_path);
@@ -51,14 +58,20 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
                 "fichier introuvable à la destination pour « {} » ({})",
                 entry.file_name, entry.dest_path
             ));
-            let _ = append_log(ctx.log_path, &entry, "annulation impossible (destination absente)");
+            let _ = append_log(
+                ctx.log_path,
+                &entry,
+                "annulation impossible (destination absente)",
+            );
             continue;
         }
         let source_dir = PathBuf::from(&entry.source_dir);
         if !dir_exists(&source_dir) {
             if let Err(e) = fs::create_dir_all(api_path(&source_dir)) {
                 report.failed += 1;
-                report.messages.push(format!("recréation du dossier source impossible : {e}"));
+                report
+                    .messages
+                    .push(format!("recréation du dossier source impossible : {e}"));
                 continue;
             }
         }
@@ -66,16 +79,29 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             Some(p) => p,
             None => {
                 report.failed += 1;
-                report.messages.push(format!("aucun nom disponible pour restaurer « {} »", entry.file_name));
+                report.messages.push(format!(
+                    "aucun nom disponible pour restaurer « {} »",
+                    entry.file_name
+                ));
                 continue;
             }
         };
-        let renamed = restore_path.file_name().map(|n| n.to_string_lossy().to_string() != entry.file_name).unwrap_or(false);
-        if let Err(e) = fs::rename(api_path(&dest_path), api_path(&restore_path)) {
+        let renamed = restore_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string() != entry.file_name)
+            .unwrap_or(false);
+        if let Err(e) = super::move_file(&api_path(&dest_path), &api_path(&restore_path)) {
             report.failed += 1;
-            let msg = format!("déplacement retour impossible pour « {} » : {e}", entry.file_name);
+            let msg = format!(
+                "déplacement retour impossible pour « {} » : {e}",
+                entry.file_name
+            );
             report.messages.push(msg);
-            let _ = append_log(ctx.log_path, &entry, "annulation impossible (déplacement retour)");
+            let _ = append_log(
+                ctx.log_path,
+                &entry,
+                "annulation impossible (déplacement retour)",
+            );
             continue;
         }
         if let Err(e) = ctx.history.mark_undone(id) {
@@ -135,7 +161,11 @@ pub fn worker_run_job(
 ) {
     let _guard = job_lock.lock().unwrap_or_else(|e| e.into_inner());
     let Some(history) = open_worker_history(&db_path, &tx) else {
-        let mut summary = JobSummary { mode: Some(mode), fatal: Some("historique indisponible".into()), ..Default::default() };
+        let mut summary = JobSummary {
+            mode: Some(mode),
+            fatal: Some("historique indisponible".into()),
+            ..Default::default()
+        };
         summary.pending_after = count_pending(&settings);
         let _ = tx.send(JobEvent::JobFinished(summary));
         return;
@@ -152,6 +182,38 @@ pub fn worker_run_job(
     });
 }
 
+/// Point d'entrée d'exécution d'une sélection de plan (thread de travail).
+pub fn worker_run_paths(
+    settings: Settings,
+    db_path: PathBuf,
+    log_path: PathBuf,
+    paths: Vec<PathBuf>,
+    job_lock: Arc<Mutex<()>>,
+    tx: Sender<JobEvent>,
+) {
+    let _guard = job_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(history) = open_worker_history(&db_path, &tx) else {
+        let mut summary = JobSummary {
+            mode: Some(JobMode::Sort),
+            fatal: Some("historique indisponible".into()),
+            ..Default::default()
+        };
+        summary.pending_after = count_pending(&settings);
+        let _ = tx.send(JobEvent::JobFinished(summary));
+        return;
+    };
+    let ai = worker_ai(&settings);
+    let ctx = EngineCtx {
+        settings: &settings,
+        history: &history,
+        log_path: &log_path,
+        ai: ai.as_ref(),
+    };
+    run_paths(&ctx, &paths, &mut |ev| {
+        let _ = tx.send(ev);
+    });
+}
+
 /// Point d'entrée d'une annulation (seul ou en lot) dans un thread de travail.
 pub fn worker_undo(
     settings: Settings,
@@ -162,7 +224,11 @@ pub fn worker_undo(
     tx: Sender<JobEvent>,
 ) {
     let Some(history) = open_worker_history(&db_path, &tx) else {
-        let _ = tx.send(JobEvent::UndoFinished { restored: 0, failed: ids.len(), message: "historique indisponible".into() });
+        let _ = tx.send(JobEvent::UndoFinished {
+            restored: 0,
+            failed: ids.len(),
+            message: "historique indisponible".into(),
+        });
         return;
     };
     let report = {
@@ -203,8 +269,34 @@ pub fn run_watcher(
     let mut stability: HashMap<PathBuf, (Fingerprint, Instant)> = HashMap::new();
     let mut last_pending: Option<usize> = None;
 
+    // Surveillance par événements : l'événement ne remplace pas la stabilité, il déclenche
+    // simplement une passe plus vite que le polling. En cas d'échec, le polling continue.
+    let wake = Arc::new(AtomicBool::new(false));
+    let wake_loop = wake.clone();
+    let mut watcher: Option<notify::RecommendedWatcher> =
+        notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if res.is_ok() {
+                wake_loop.store(true, Ordering::Relaxed);
+            }
+        })
+        .ok();
+    let mut watched_folder: Option<PathBuf> = None;
+
     while !stop.load(Ordering::Relaxed) {
-        let s = settings.read().map(|g| g.clone()).unwrap_or_else(|e| e.into_inner().clone());
+        let s = settings
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|e| e.into_inner().clone());
+        if watched_folder.as_ref() != Some(&s.watched_folder) {
+            if let Some(w) = watcher.as_mut() {
+                if let Some(old) = watched_folder.take() {
+                    let _ = w.unwatch(&old);
+                }
+                let _ = w.watch(&s.watched_folder, RecursiveMode::NonRecursive);
+            }
+            watched_folder = Some(s.watched_folder.clone());
+        }
+        let immediate_event = wake.swap(false, Ordering::Relaxed);
         if !s.continuous_watch || paused.load(Ordering::Relaxed) {
             sleep_interruptible(Duration::from_millis(300), &stop);
             continue;
@@ -216,7 +308,9 @@ pub fn run_watcher(
         let mut present: HashMap<PathBuf, Fingerprint> = HashMap::new();
         let mut eligible: Vec<(PathBuf, Fingerprint)> = Vec::new();
         for path in &candidates {
-            let Ok(meta) = fs::symlink_metadata(api_path(path)) else { continue };
+            let Ok(meta) = fs::symlink_metadata(api_path(path)) else {
+                continue;
+            };
             let fp = fingerprint_of(&meta);
             present.insert(path.clone(), fp);
             match stability.get(path) {
@@ -236,7 +330,11 @@ pub fn run_watcher(
         stability.retain(|p, _| present.contains_key(p));
 
         if !eligible.is_empty() {
-            let mode = if simulation.load(Ordering::Relaxed) { JobMode::Simulate } else { JobMode::Sort };
+            let mode = if simulation.load(Ordering::Relaxed) {
+                JobMode::Simulate
+            } else {
+                JobMode::Sort
+            };
             let ai = worker_ai(&s);
             let ctx = EngineCtx {
                 settings: &s,
@@ -250,7 +348,11 @@ pub fn run_watcher(
                     break;
                 }
                 // Le mode peut changer pendant la passe (bouton « Trier maintenant »).
-                let effective_mode = if simulation.load(Ordering::Relaxed) { JobMode::Simulate } else { JobMode::Sort };
+                let effective_mode = if simulation.load(Ordering::Relaxed) {
+                    JobMode::Simulate
+                } else {
+                    JobMode::Sort
+                };
                 let _ = mode;
                 if effective_mode == JobMode::Simulate {
                     let already = seen
@@ -309,7 +411,9 @@ pub fn run_watcher(
         }
 
         let interval = Duration::from_secs(s.watch_interval_secs.clamp(1, 3600));
-        sleep_interruptible(interval, &stop);
+        if !immediate_event {
+            sleep_interruptible(interval, &stop);
+        }
     }
 }
 
@@ -360,4 +464,3 @@ pub fn text_contains_keyword(text: &str, keyword: &str) -> bool {
     let kw = normalize_text(keyword);
     keyword_in_text(&kw, &norm)
 }
-

@@ -88,7 +88,10 @@ impl OllamaClient {
         let message = if selected_available {
             format!("ollama joignable · modèle « {} » prêt", self.model)
         } else if models.is_empty() {
-            format!("ollama joignable · aucun modèle installé (ollama pull {})", self.model)
+            format!(
+                "ollama joignable · aucun modèle installé (ollama pull {})",
+                self.model
+            )
         } else {
             format!(
                 "ollama joignable · modèle « {} » absent (ollama pull {})",
@@ -309,9 +312,18 @@ mod tests {
 
     #[test]
     fn adresses_locales_acceptees() {
-        assert_eq!(validate_local_endpoint("http://localhost:11434/").unwrap(), "http://localhost:11434");
-        assert_eq!(validate_local_endpoint(" http://127.0.0.1:11434 ").unwrap(), "http://127.0.0.1:11434");
-        assert_eq!(validate_local_endpoint("http://[::1]:11434").unwrap(), "http://[::1]:11434");
+        assert_eq!(
+            validate_local_endpoint("http://localhost:11434/").unwrap(),
+            "http://localhost:11434"
+        );
+        assert_eq!(
+            validate_local_endpoint(" http://127.0.0.1:11434 ").unwrap(),
+            "http://127.0.0.1:11434"
+        );
+        assert_eq!(
+            validate_local_endpoint("http://[::1]:11434").unwrap(),
+            "http://[::1]:11434"
+        );
     }
 
     #[test]
@@ -326,7 +338,10 @@ mod tests {
             "localhost:11434",
             "",
         ] {
-            assert!(validate_local_endpoint(bad).is_err(), "devrait refuser {bad}");
+            assert!(
+                validate_local_endpoint(bad).is_err(),
+                "devrait refuser {bad}"
+            );
         }
     }
 
@@ -345,11 +360,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("coldsort-thumb-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("image.png");
-        let img = image::RgbImage::from_fn(320, 200, |x, y| image::Rgb([(x % 255) as u8, (y % 255) as u8, 120]));
+        let img = image::RgbImage::from_fn(320, 200, |x, y| {
+            image::Rgb([(x % 255) as u8, (y % 255) as u8, 120])
+        });
         img.save(&path).unwrap();
         let b64 = make_thumbnail_base64(&path).expect("miniature");
         assert!(b64.len() > 50);
-        let decoded = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .unwrap();
         let thumb = image::load_from_memory(&decoded).unwrap();
         assert!(thumb.width() <= 224 && thumb.height() <= 224);
         let _ = std::fs::remove_dir_all(&dir);

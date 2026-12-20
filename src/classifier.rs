@@ -99,7 +99,14 @@ const THEMES: &[ThemeDef] = &[
     ThemeDef {
         key: "cours",
         folder: "Cours",
-        strong: &["cours", "chapitre", "exercices", "corrigé", "polycopié", "sujet d'examen"],
+        strong: &[
+            "cours",
+            "chapitre",
+            "exercices",
+            "corrigé",
+            "polycopié",
+            "sujet d'examen",
+        ],
         medium: &[
             "leçon",
             "examen",
@@ -120,7 +127,12 @@ const THEMES: &[ThemeDef] = &[
     ThemeDef {
         key: "recu",
         folder: "Reçus",
-        strong: &["reçu", "receipt", "ticket de caisse", "justificatif d'achat"],
+        strong: &[
+            "reçu",
+            "receipt",
+            "ticket de caisse",
+            "justificatif d'achat",
+        ],
         medium: &[
             "caisse",
             "tpe",
@@ -166,14 +178,26 @@ const THEMES: &[ThemeDef] = &[
     ThemeDef {
         key: "correspondance",
         folder: "Correspondance",
-        strong: &["madame, monsieur", "cordialement", "bien à vous", "lettre de motivation"],
+        strong: &[
+            "madame, monsieur",
+            "cordialement",
+            "bien à vous",
+            "lettre de motivation",
+        ],
         medium: &["lettre", "courrier", "objet", "destinataire", "expéditeur"],
     },
     ThemeDef {
         key: "notes",
         folder: "Notes",
         strong: &["notes", "brouillon", "résumé", "todo", "mémo"],
-        medium: &["idées", "à faire", "plan", "réflexions", "compte rendu", "pense-bête"],
+        medium: &[
+            "idées",
+            "à faire",
+            "plan",
+            "réflexions",
+            "compte rendu",
+            "pense-bête",
+        ],
     },
 ];
 
@@ -246,7 +270,10 @@ mod tests {
 
     #[test]
     fn facture_edf_va_dans_factures() {
-        let r = classify_document("facture_edf.pdf", "Facture d'électricité EDF — montant TTC 128,40 EUR — échéance 15/02/2026");
+        let r = classify_document(
+            "facture_edf.pdf",
+            "Facture d'électricité EDF — montant TTC 128,40 EUR — échéance 15/02/2026",
+        );
         assert_eq!(r.folder, Some("Factures"));
         assert!(!r.ambiguous);
         assert!(r.confidence > 0.6);
@@ -261,15 +288,46 @@ mod tests {
 
     #[test]
     fn cv_contrat_cours_recu() {
-        assert_eq!(classify_document("CV_Teo_Dupont.pdf", "Expérience professionnelle — compétences — formation").folder, Some("CV"));
-        assert_eq!(classify_document("bail_location.pdf", "Contrat de bail entre le propriétaire et le locataire, clause de résiliation").folder, Some("Contrats"));
-        assert_eq!(classify_document("cours_algo_chapitre3.pdf", "Chapitre 3 : exercices corrigés de complexité").folder, Some("Cours"));
-        assert_eq!(classify_document("recu_boulangerie.pdf", "Reçu — ticket de caisse — carte bancaire — payé").folder, Some("Reçus"));
+        assert_eq!(
+            classify_document(
+                "CV_Teo_Dupont.pdf",
+                "Expérience professionnelle — compétences — formation"
+            )
+            .folder,
+            Some("CV")
+        );
+        assert_eq!(
+            classify_document(
+                "bail_location.pdf",
+                "Contrat de bail entre le propriétaire et le locataire, clause de résiliation"
+            )
+            .folder,
+            Some("Contrats")
+        );
+        assert_eq!(
+            classify_document(
+                "cours_algo_chapitre3.pdf",
+                "Chapitre 3 : exercices corrigés de complexité"
+            )
+            .folder,
+            Some("Cours")
+        );
+        assert_eq!(
+            classify_document(
+                "recu_boulangerie.pdf",
+                "Reçu — ticket de caisse — carte bancaire — payé"
+            )
+            .folder,
+            Some("Reçus")
+        );
     }
 
     #[test]
     fn document_sans_indice_est_ambigu() {
-        let r = classify_document("scan_204.pdf", "Document numérisé sans texte reconnaissable");
+        let r = classify_document(
+            "scan_204.pdf",
+            "Document numérisé sans texte reconnaissable",
+        );
         assert!(r.ambiguous);
         assert_eq!(r.folder, None);
         assert_eq!(r.theme, None);

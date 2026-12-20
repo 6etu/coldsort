@@ -1,8 +1,8 @@
 //! Thème minimal monochrome : fond sombre, texte seul, aucune couleur, coins nets.
 
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Margin, Response, RichText, Sense,
-    Shadow, Stroke, StrokeKind, TextEdit, TextStyle, Ui,
+    self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Frame, Margin, Response,
+    RichText, Sense, Shadow, Stroke, StrokeKind, TextEdit, TextStyle, Ui,
 };
 use std::collections::BTreeMap;
 
@@ -116,7 +116,9 @@ pub fn modal_frame() -> Frame {
 }
 
 pub fn mono(text: impl Into<String>, size: f32, color: Color32) -> RichText {
-    RichText::new(text.into()).font(FontId::monospace(size)).color(color)
+    RichText::new(text.into())
+        .font(FontId::monospace(size))
+        .color(color)
 }
 
 pub fn label(ui: &mut Ui, text: impl Into<String>, size: f32, color: Color32) -> Response {
@@ -157,9 +159,20 @@ pub fn button_small(ui: &mut Ui, text: &str, kind: BtnKind) -> Response {
     button_impl(ui, text, kind, 23.0, 10.5, 8.0)
 }
 
-fn button_impl(ui: &mut Ui, text: &str, kind: BtnKind, height: f32, font_size: f32, pad_x: f32) -> Response {
+fn button_impl(
+    ui: &mut Ui,
+    text: &str,
+    kind: BtnKind,
+    height: f32,
+    font_size: f32,
+    pad_x: f32,
+) -> Response {
     let font = FontId::monospace(font_size);
-    let text_w = ui.painter().layout_no_wrap(text.to_string(), font.clone(), TEXT).size().x;
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), TEXT)
+        .size()
+        .x;
     let min_w = match kind {
         BtnKind::Primary | BtnKind::Secondary => 74.0,
         _ => height,
@@ -176,18 +189,34 @@ fn button_impl(ui: &mut Ui, text: &str, kind: BtnKind, height: f32, font_size: f
             BG,
         ),
         BtnKind::Secondary => (
-            if hovered { ROW_HOVER } else { Color32::TRANSPARENT },
+            if hovered {
+                ROW_HOVER
+            } else {
+                Color32::TRANSPARENT
+            },
             if hovered { TEXT_SOFT } else { BORDER },
             if hovered { TEXT } else { TEXT_SOFT },
         ),
         BtnKind::Ghost => (
-            if hovered { ROW_HOVER } else { Color32::TRANSPARENT },
+            if hovered {
+                ROW_HOVER
+            } else {
+                Color32::TRANSPARENT
+            },
             Color32::TRANSPARENT,
             if hovered { TEXT } else { MUTED },
         ),
         BtnKind::Danger => (
-            if hovered { Color32::from_rgb(38, 38, 38) } else { Color32::TRANSPARENT },
-            if hovered { ACCENT_BRIGHT } else { Color32::from_rgb(88, 88, 88) },
+            if hovered {
+                Color32::from_rgb(38, 38, 38)
+            } else {
+                Color32::TRANSPARENT
+            },
+            if hovered {
+                ACCENT_BRIGHT
+            } else {
+                Color32::from_rgb(88, 88, 88)
+            },
             if hovered { ACCENT_BRIGHT } else { TEXT },
         ),
     };
@@ -201,7 +230,12 @@ fn button_impl(ui: &mut Ui, text: &str, kind: BtnKind, height: f32, font_size: f
         painter.rect_filled(rect, 2.0, bg);
     }
     if stroke_c != Color32::TRANSPARENT {
-        painter.rect_stroke(rect, 2.0, Stroke::new(1.0_f32, stroke_c), StrokeKind::Inside);
+        painter.rect_stroke(
+            rect,
+            2.0,
+            Stroke::new(1.0_f32, stroke_c),
+            StrokeKind::Inside,
+        );
     }
     painter.text(rect.center(), Align2::CENTER_CENTER, text, font, fg);
     if hovered {
@@ -218,7 +252,10 @@ pub fn chip(ui: &mut Ui, text: &str, fg: Color32) -> Response {
         .corner_radius(2.0)
         .inner_margin(Margin::symmetric(6, 1))
         .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).font(FontId::monospace(10.0)).color(fg)).selectable(false));
+            ui.add(
+                egui::Label::new(RichText::new(text).font(FontId::monospace(10.0)).color(fg))
+                    .selectable(false),
+            );
         })
         .response
 }
@@ -227,7 +264,11 @@ pub fn chip(ui: &mut Ui, text: &str, fg: Color32) -> Response {
 pub fn dot(ui: &mut Ui, color: Color32, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let s = (size * 0.62).max(3.0);
-    ui.painter().rect_filled(egui::Rect::from_center_size(rect.center(), vec2(s, s)), 0.0, color);
+    ui.painter().rect_filled(
+        egui::Rect::from_center_size(rect.center(), vec2(s, s)),
+        0.0,
+        color,
+    );
 }
 
 /// Interrupteur à bascule ; retourne vrai si l'utilisateur vient de le changer.
@@ -249,7 +290,11 @@ pub fn toggle_switch(ui: &mut Ui, value: &mut bool, enabled: bool) -> bool {
     } else {
         (
             Color32::TRANSPARENT,
-            if hovered { TEXT_SOFT } else { Color32::from_rgb(74, 74, 74) },
+            if hovered {
+                TEXT_SOFT
+            } else {
+                Color32::from_rgb(74, 74, 74)
+            },
             if hovered { TEXT_SOFT } else { MUTED },
         )
     };
@@ -257,7 +302,11 @@ pub fn toggle_switch(ui: &mut Ui, value: &mut bool, enabled: bool) -> bool {
         painter.rect_filled(rect, 2.0, track);
     }
     painter.rect_stroke(rect, 2.0, Stroke::new(1.0_f32, border), StrokeKind::Inside);
-    let knob_x = if on { rect.right() - 9.0 } else { rect.left() + 9.0 };
+    let knob_x = if on {
+        rect.right() - 9.0
+    } else {
+        rect.left() + 9.0
+    };
     let knob_rect = egui::Rect::from_center_size(pos2(knob_x, rect.center().y), vec2(8.0, 8.0));
     painter.rect_filled(knob_rect, 0.0, knob);
     if interactive && hovered {
@@ -284,7 +333,10 @@ pub fn check_box(ui: &mut Ui, state: CheckState, enabled: bool) -> bool {
             let c = if interactive { TEXT } else { MUTED };
             (c, c)
         }
-        CheckState::Partial => (Color32::TRANSPARENT, if interactive { TEXT_SOFT } else { MUTED_2 }),
+        CheckState::Partial => (
+            Color32::TRANSPARENT,
+            if interactive { TEXT_SOFT } else { MUTED_2 },
+        ),
         CheckState::Unchecked => (
             Color32::TRANSPARENT,
             if !interactive {
@@ -304,17 +356,26 @@ pub fn check_box(ui: &mut Ui, state: CheckState, enabled: bool) -> bool {
     match state {
         CheckState::Checked => {
             painter.line_segment(
-                [pos2(rect.left() + 3.4, rect.center().y), pos2(rect.left() + 6.4, rect.bottom() - 3.6)],
+                [
+                    pos2(rect.left() + 3.4, rect.center().y),
+                    pos2(rect.left() + 6.4, rect.bottom() - 3.6),
+                ],
                 Stroke::new(1.6_f32, BG),
             );
             painter.line_segment(
-                [pos2(rect.left() + 6.4, rect.bottom() - 3.6), pos2(rect.right() - 3.2, rect.top() + 4.0)],
+                [
+                    pos2(rect.left() + 6.4, rect.bottom() - 3.6),
+                    pos2(rect.right() - 3.2, rect.top() + 4.0),
+                ],
                 Stroke::new(1.6_f32, BG),
             );
         }
         CheckState::Partial => {
             painter.line_segment(
-                [pos2(rect.left() + 4.0, rect.center().y), pos2(rect.right() - 4.0, rect.center().y)],
+                [
+                    pos2(rect.left() + 4.0, rect.center().y),
+                    pos2(rect.right() - 4.0, rect.center().y),
+                ],
                 Stroke::new(1.6_f32, TEXT_SOFT),
             );
         }
@@ -331,7 +392,11 @@ pub fn checkbox_row(ui: &mut Ui, value: &mut bool, text: &str, enabled: bool) ->
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        let cs = if *value { CheckState::Checked } else { CheckState::Unchecked };
+        let cs = if *value {
+            CheckState::Checked
+        } else {
+            CheckState::Unchecked
+        };
         if check_box(ui, cs, enabled) {
             *value = !*value;
             changed = true;
@@ -352,15 +417,28 @@ pub fn checkbox_row(ui: &mut Ui, value: &mut bool, text: &str, enabled: bool) ->
 
 pub fn nav_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
     let font = FontId::monospace(12.5);
-    let text_w = ui.painter().layout_no_wrap(text.to_string(), font.clone(), TEXT).size().x;
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), TEXT)
+        .size()
+        .x;
     let (rect, resp) = ui.allocate_exact_size(vec2(text_w + 26.0, 56.0), Sense::click());
     let hovered = resp.hovered();
-    let color = if active { TEXT } else if hovered { TEXT_SOFT } else { MUTED };
+    let color = if active {
+        TEXT
+    } else if hovered {
+        TEXT_SOFT
+    } else {
+        MUTED
+    };
     let painter = ui.painter();
     painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
     if active {
         painter.line_segment(
-            [pos2(rect.left() + 8.0, rect.bottom() - 1.0), pos2(rect.right() - 8.0, rect.bottom() - 1.0)],
+            [
+                pos2(rect.left() + 8.0, rect.bottom() - 1.0),
+                pos2(rect.right() - 8.0, rect.bottom() - 1.0),
+            ],
             Stroke::new(1.5_f32, ACCENT),
         );
     }
@@ -373,7 +451,11 @@ pub fn nav_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
 /// Filtre : texte seul, inversion vidéo quand il est actif.
 pub fn filter_chip(ui: &mut Ui, text: &str, active: bool) -> Response {
     let font = FontId::monospace(11.0);
-    let text_w = ui.painter().layout_no_wrap(text.to_string(), font.clone(), TEXT).size().x;
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), font.clone(), TEXT)
+        .size()
+        .x;
     let (rect, resp) = ui.allocate_exact_size(vec2(text_w + 20.0, 24.0), Sense::click());
     let hovered = resp.hovered();
     let (bg, stroke, fg) = if active {
@@ -411,7 +493,11 @@ pub fn text_input(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Re
     ui.add(
         TextEdit::singleline(value)
             .desired_width(width)
-            .hint_text(RichText::new(hint).font(FontId::monospace(11.5)).color(MUTED_2))
+            .hint_text(
+                RichText::new(hint)
+                    .font(FontId::monospace(11.5))
+                    .color(MUTED_2),
+            )
             .font(FontId::monospace(12.0))
             .text_color(TEXT)
             .margin(Margin::symmetric(8, 6)),
@@ -423,7 +509,11 @@ pub fn text_area(ui: &mut Ui, value: &mut String, hint: &str, rows: usize, width
         TextEdit::multiline(value)
             .desired_width(width)
             .desired_rows(rows)
-            .hint_text(RichText::new(hint).font(FontId::monospace(11.5)).color(MUTED_2))
+            .hint_text(
+                RichText::new(hint)
+                    .font(FontId::monospace(11.5))
+                    .color(MUTED_2),
+            )
             .font(FontId::monospace(12.0))
             .text_color(TEXT)
             .margin(Margin::symmetric(8, 7)),

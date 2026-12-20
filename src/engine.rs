@@ -53,11 +53,22 @@ pub struct JobSummary {
 /// Événements envoyés au thread d'interface.
 #[derive(Clone, Debug)]
 pub enum JobEvent {
-    JobStarted { mode: JobMode, total: usize },
-    Progress { done: usize, total: usize, current: String },
+    JobStarted {
+        mode: JobMode,
+        total: usize,
+    },
+    Progress {
+        done: usize,
+        total: usize,
+        current: String,
+    },
     Decision(HistoryEntry),
     JobFinished(JobSummary),
-    UndoFinished { restored: usize, failed: usize, message: String },
+    UndoFinished {
+        restored: usize,
+        failed: usize,
+        message: String,
+    },
     Pending(usize),
     Notice(String),
     AiProbed(Result<crate::ollama::AiProbe, String>),
@@ -122,7 +133,9 @@ pub fn list_candidates(settings: &Settings) -> Vec<PathBuf> {
 }
 
 fn is_inside_target(path: &Path, settings: &Settings) -> bool {
-    let Some(parent) = path.parent() else { return false };
+    let Some(parent) = path.parent() else {
+        return false;
+    };
     if settings.targets.iter().any(|t| same_path(parent, &t.path)) {
         return true;
     }
@@ -175,9 +188,15 @@ fn lock_state(path: &Path) -> LockState {
             .map(|m| m.permissions().readonly())
             .unwrap_or(false);
         if !readonly {
-            match OpenOptions::new().read(true).write(true).open(api_path(path)) {
+            match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(api_path(path))
+            {
                 Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return LockState::Locked,
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                    return LockState::Locked
+                }
                 Err(_) => {}
             }
         }
@@ -221,12 +240,49 @@ pub fn api_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Déplace un fichier en gérant les systèmes de fichiers différents : copie, vérification
+/// de taille, puis suppression de la source. La source n'est jamais supprimée si la copie échoue.
+pub(crate) fn move_file(src: &Path, dest: &Path) -> std::io::Result<()> {
+    match fs::rename(api_path(src), api_path(dest)) {
+        Ok(()) => Ok(()),
+        Err(e) if is_cross_device_error(&e) => {
+            if path_exists(dest) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "destination apparue entre la vérification et la copie",
+                ));
+            }
+            let meta = match fs::metadata(api_path(src)) {
+                Ok(m) => m,
+                Err(_) => return Err(e),
+            };
+            fs::copy(api_path(src), api_path(dest))?;
+            let copied = fs::metadata(api_path(dest)).map(|m| m.len()).unwrap_or(0);
+            if copied != meta.len() {
+                let _ = fs::remove_file(api_path(dest));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    "copie incomplète — source conservée",
+                ));
+            }
+            if let Err(remove_err) = fs::remove_file(api_path(src)) {
+                let _ = fs::remove_file(api_path(dest));
+                return Err(remove_err);
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn path_exists(path: &Path) -> bool {
     fs::symlink_metadata(api_path(path)).is_ok()
 }
 
 fn dir_exists(path: &Path) -> bool {
-    fs::metadata(api_path(path)).map(|m| m.is_dir()).unwrap_or(false)
+    fs::metadata(api_path(path))
+        .map(|m| m.is_dir())
+        .unwrap_or(false)
 }
 
 /// Compare deux chemins sans tenir compte des séparateurs (et de la casse sous Windows).
@@ -316,12 +372,35 @@ fn sha256_file(path: &Path) -> Option<String> {
     Some(hex)
 }
 
+/// Empreinte perceptive (dHash 9x8) pour repérer des images visuellement proches.
+fn perceptual_hash(path: &Path) -> Option<String> {
+    let img = image::open(api_path(path)).ok()?;
+    let gray = img.to_luma8();
+    let small = image::imageops::resize(&gray, 9, 8, image::imageops::FilterType::Nearest);
+    let mut bits = Vec::with_capacity(64);
+    for y in 0..8 {
+        for x in 1..9 {
+            let left = small.get_pixel(x - 1, y)[0];
+            let right = small.get_pixel(x, y)[0];
+            bits.push(right > left);
+        }
+    }
+    let mut value = 0u16;
+    for bit in bits {
+        value = (value << 1) | u16::from(bit);
+    }
+    Some(format!("{value:016x}"))
+}
+
 /// Ajoute une ligne au journal texte des décisions (`decisions.log`).
 pub fn append_log(log_path: &Path, entry: &HistoryEntry, action: &str) -> std::io::Result<()> {
     if let Some(parent) = log_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut f = OpenOptions::new().create(true).append(true).open(api_path(log_path))?;
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(api_path(log_path))?;
     let kind = FileKind::from_db(&entry.real_kind);
     writeln!(
         f,
@@ -392,7 +471,10 @@ pub fn run_job(ctx: &EngineCtx<'_>, mode: JobMode, emit: &mut dyn FnMut(JobEvent
 
     let candidates = list_candidates(ctx.settings);
     summary.total = candidates.len();
-    emit(JobEvent::JobStarted { mode, total: summary.total });
+    emit(JobEvent::JobStarted {
+        mode,
+        total: summary.total,
+    });
 
     let mut seen_hashes: HashMap<String, String> = HashMap::new();
     let total = candidates.len();
@@ -401,7 +483,11 @@ pub fn run_job(ctx: &EngineCtx<'_>, mode: JobMode, emit: &mut dyn FnMut(JobEvent
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        emit(JobEvent::Progress { done: i, total, current: current.clone() });
+        emit(JobEvent::Progress {
+            done: i,
+            total,
+            current: current.clone(),
+        });
         match process_file(ctx, path, mode, &mut seen_hashes) {
             FileOutcome::Decided(entry) => {
                 count_entry(&mut summary, &entry);
@@ -417,9 +503,64 @@ pub fn run_job(ctx: &EngineCtx<'_>, mode: JobMode, emit: &mut dyn FnMut(JobEvent
                 summary.ignored += 1;
             }
         }
-        emit(JobEvent::Progress { done: i + 1, total, current });
+        emit(JobEvent::Progress {
+            done: i + 1,
+            total,
+            current,
+        });
     }
 
+    summary.pending_after = count_pending(ctx.settings);
+    emit(JobEvent::Pending(summary.pending_after));
+    emit(JobEvent::JobFinished(summary.clone()));
+    summary
+}
+
+/// Exécute la sélection d'un plan de simulation : chaque fichier est re-plané puis déplacé.
+/// Les fichiers disparus ou modifiés sont re-traités en toute sécurité ; aucun écrasement.
+pub fn run_paths(
+    ctx: &EngineCtx<'_>,
+    paths: &[PathBuf],
+    emit: &mut dyn FnMut(JobEvent),
+) -> JobSummary {
+    let mut summary = JobSummary {
+        mode: Some(JobMode::Sort),
+        ..JobSummary::default()
+    };
+    summary.total = paths.len();
+    emit(JobEvent::JobStarted {
+        mode: JobMode::Sort,
+        total: paths.len(),
+    });
+    let mut seen_hashes: HashMap<String, String> = HashMap::new();
+    for (i, path) in paths.iter().enumerate() {
+        let current = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        emit(JobEvent::Progress {
+            done: i,
+            total: paths.len(),
+            current: current.clone(),
+        });
+        match process_file(ctx, path, JobMode::Sort, &mut seen_hashes) {
+            FileOutcome::Decided(entry) => {
+                count_entry(&mut summary, &entry);
+                emit(JobEvent::Decision(entry));
+            }
+            FileOutcome::Locked { explanation } => {
+                let entry = record_ignored(ctx, path, &current, &explanation);
+                count_entry(&mut summary, &entry);
+                emit(JobEvent::Decision(entry));
+            }
+            FileOutcome::Gone => summary.ignored += 1,
+        }
+        emit(JobEvent::Progress {
+            done: i + 1,
+            total: paths.len(),
+            current,
+        });
+    }
     summary.pending_after = count_pending(ctx.settings);
     emit(JobEvent::Pending(summary.pending_after));
     emit(JobEvent::JobFinished(summary.clone()));
@@ -443,8 +584,16 @@ fn count_entry(summary: &mut JobSummary, entry: &HistoryEntry) {
     }
 }
 
-fn record_ignored(ctx: &EngineCtx<'_>, path: &Path, file_name: &str, explanation: &str) -> HistoryEntry {
-    let source_dir = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+fn record_ignored(
+    ctx: &EngineCtx<'_>,
+    path: &Path,
+    file_name: &str,
+    explanation: &str,
+) -> HistoryEntry {
+    let source_dir = path
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
     record(
         ctx,
         NewEntry {
@@ -458,7 +607,9 @@ fn record_ignored(ctx: &EngineCtx<'_>, path: &Path, file_name: &str, explanation
             status: Status::Ignored,
             explanation: explanation.to_string(),
             real_kind: FileKind::Other.as_db().to_string(),
-            file_size: fs::symlink_metadata(api_path(path)).map(|m| m.len()).unwrap_or(0),
+            file_size: fs::symlink_metadata(api_path(path))
+                .map(|m| m.len())
+                .unwrap_or(0),
             content_hash: None,
         },
     )
@@ -495,7 +646,12 @@ fn process_file(
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return FileOutcome::Gone,
         Err(e) => {
-            let entry = record_simple_error(ctx, path, &file_name, &format!("accès au fichier impossible : {e}"));
+            let entry = record_simple_error(
+                ctx,
+                path,
+                &file_name,
+                &format!("accès au fichier impossible : {e}"),
+            );
             return FileOutcome::Decided(entry);
         }
     };
@@ -511,9 +667,19 @@ fn process_file(
             if !path_exists(path) {
                 return FileOutcome::Gone;
             }
-            let entry = record_simple_error(ctx, path, &file_name, &format!("analyse des octets impossible : {e}"));
+            let entry = record_simple_error(
+                ctx,
+                path,
+                &file_name,
+                &format!("analyse des octets impossible : {e}"),
+            );
             return FileOutcome::Decided(entry);
         }
+    };
+    let phash = if settings.detect_duplicates && detected.kind == FileKind::Image {
+        perceptual_hash(&api_path(path))
+    } else {
+        None
     };
 
     // 3) Extraction de texte et analyse du contenu pour les documents (et le code source).
@@ -567,14 +733,48 @@ fn process_file(
     }
 
     // Détection de doublons (empreinte SHA-256) avant toute décision de déplacement.
-    let content_hash = if settings.detect_duplicates { sha256_file(path) } else { None };
+    let content_hash = if settings.detect_duplicates {
+        sha256_file(path)
+    } else {
+        None
+    };
     if let (Some(hash), Some(_)) = (&content_hash, &content_hash) {
-        if let Some(reference) = find_duplicate(ctx, hash, size_bytes, &plan.dest_dir, seen_hashes) {
-            let would_be = resolve_destination(&plan.dest_dir, &file_name, settings.rename_conflicts)
-                .unwrap_or_else(|| plan.dest_dir.join(&file_name));
+        if let Some(reference) = find_duplicate(ctx, hash, size_bytes, &plan.dest_dir, seen_hashes)
+        {
+            let would_be =
+                resolve_destination(&plan.dest_dir, &file_name, settings.rename_conflicts)
+                    .unwrap_or_else(|| plan.dest_dir.join(&file_name));
             let explanation = format!(
                 "doublon de {reference} (empreinte SHA-256 identique) — aucun déplacement, aucun fichier supprimé · {}",
                 plan.explanation
+            );
+            let entry = record_entry_status(
+                ctx,
+                path,
+                &file_name,
+                &source_dir_s,
+                &plan.dest_dir.display().to_string(),
+                would_be.display().to_string(),
+                plan.method,
+                Status::Duplicate,
+                &explanation,
+                &detected,
+                size_bytes,
+                content_hash.clone(),
+            );
+            return FileOutcome::Decided(entry);
+        }
+    }
+
+    // Doublon visuel (image proche, mais non identique) : aucun déplacement, aucun écrasement.
+    if let Some(phash) = &phash {
+        if let Ok(Some(reference)) = ctx.history.find_near_duplicate(phash, 6) {
+            let would_be =
+                resolve_destination(&plan.dest_dir, &file_name, settings.rename_conflicts)
+                    .unwrap_or_else(|| plan.dest_dir.join(&file_name));
+            let explanation = format!(
+                "image visuellement proche de {} (distance perceptive ≤ 6/64) — aucun déplacement, aucun fichier supprimé · {}",
+                reference.dest_path, plan.explanation
             );
             let entry = record_entry_status(
                 ctx,
@@ -618,7 +818,8 @@ fn process_file(
         return FileOutcome::Decided(entry);
     }
 
-    let dest_path = match resolve_destination(&plan.dest_dir, &file_name, settings.rename_conflicts) {
+    let dest_path = match resolve_destination(&plan.dest_dir, &file_name, settings.rename_conflicts)
+    {
         Some(p) => p,
         None => {
             let explanation = format!(
@@ -655,11 +856,16 @@ fn process_file(
         if renamed {
             explanation.push_str(&format!(
                 " · serait renommé « {} » pour éviter un conflit",
-                dest_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                dest_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
             ));
         }
         if let Some(h) = &content_hash {
-            seen_hashes.entry(h.clone()).or_insert_with(|| dest_path.display().to_string());
+            seen_hashes
+                .entry(h.clone())
+                .or_insert_with(|| dest_path.display().to_string());
         }
         let entry = record_entry_status(
             ctx,
@@ -728,13 +934,15 @@ fn process_file(
         return FileOutcome::Decided(entry);
     }
 
-    if let Err(e) = fs::rename(api_path(path), api_path(&dest_path)) {
+    if let Err(e) = move_file(path, &dest_path) {
         if e.kind() == std::io::ErrorKind::NotFound {
             return FileOutcome::Gone;
         }
         if is_lock_error(&e) {
             return FileOutcome::Locked {
-                explanation: "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard".to_string(),
+                explanation:
+                    "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard"
+                        .to_string(),
             };
         }
         let explanation = if is_cross_device_error(&e) {
@@ -771,11 +979,16 @@ fn process_file(
     if renamed {
         explanation.push_str(&format!(
             " · renommé « {} » pour éviter un écrasement",
-            dest_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+            dest_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
         ));
     }
     if let Some(h) = &content_hash {
-        seen_hashes.entry(h.clone()).or_insert_with(|| dest_path.display().to_string());
+        seen_hashes
+            .entry(h.clone())
+            .or_insert_with(|| dest_path.display().to_string());
     }
     let entry = record_entry_status(
         ctx,
@@ -791,11 +1004,22 @@ fn process_file(
         size_bytes,
         content_hash,
     );
+    if let Some(phash) = &phash {
+        let _ = ctx.history.store_phash(entry.id, phash);
+    }
     FileOutcome::Decided(entry)
 }
 
-fn record_simple_error(ctx: &EngineCtx<'_>, path: &Path, file_name: &str, explanation: &str) -> HistoryEntry {
-    let source_dir = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
+fn record_simple_error(
+    ctx: &EngineCtx<'_>,
+    path: &Path,
+    file_name: &str,
+    explanation: &str,
+) -> HistoryEntry {
+    let source_dir = path
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
     record(
         ctx,
         NewEntry {
@@ -857,7 +1081,8 @@ fn find_duplicate(
     seen_hashes: &mut HashMap<String, String>,
 ) -> Option<String> {
     if let Some(reference) = seen_hashes.get(hash) {
-        if path_exists(Path::new(reference)) || reference.contains('/') || reference.contains('\\') {
+        if path_exists(Path::new(reference)) || reference.contains('/') || reference.contains('\\')
+        {
             // En simulation, le fichier de référence n'existe pas encore : l'empreinte suffit.
             return Some(reference.clone());
         }
@@ -874,11 +1099,15 @@ fn find_duplicate(
     };
     for entry in entries.flatten() {
         let p = entry.path();
-        let Ok(meta) = fs::symlink_metadata(api_path(&p)) else { continue };
+        let Ok(meta) = fs::symlink_metadata(api_path(&p)) else {
+            continue;
+        };
         if !meta.is_file() || meta.len() != size_bytes {
             continue;
         }
-        let Some(existing_hash) = sha256_file(&p) else { continue };
+        let Some(existing_hash) = sha256_file(&p) else {
+            continue;
+        };
         seen_hashes
             .entry(existing_hash.clone())
             .or_insert_with(|| p.display().to_string());
@@ -897,5 +1126,5 @@ mod tests;
 use planning::plan_choice;
 pub use runtime::{
     folder_is_accessible, run_watcher, summary_message, text_contains_keyword, undo_entries,
-    worker_run_job, worker_undo,
+    worker_run_job, worker_run_paths, worker_undo,
 };

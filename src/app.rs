@@ -3,18 +3,20 @@
 use crate::config::{default_data_dir, FallbackMode, FolderKind, Settings, TargetFolder};
 use crate::demo::seed_demo;
 use crate::engine::{
-    count_pending, run_watcher, summary_message, worker_run_job, worker_undo, Fingerprint, JobEvent, JobMode,
+    count_pending, run_watcher, summary_message, worker_run_job, worker_run_paths, worker_undo,
+    Fingerprint, JobEvent, JobMode,
 };
-use crate::history::{export_csv, History, HistoryEntry};
+use crate::history::{export_csv, export_json, History, HistoryEntry};
 use crate::model::{
-    format_bytes_fr, format_count_fr, format_int_fr, normalize_text, now_compact_string, tail_components,
-    truncate_chars, Method, Stats, Status,
+    format_bytes_fr, format_count_fr, format_int_fr, normalize_text, now_compact_string,
+    tail_components, truncate_chars, Method, Stats, Status,
 };
 use crate::ollama::{OllamaClient, SUGGESTED_MODELS};
 use crate::ui::{self, BtnKind, CheckState};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Area, CentralPanel, Color32, ComboBox, Context, Event, FontId, Frame, Id,
-    Layout, Margin, Order, Rect, ScrollArea, Sense, Stroke, Ui, UserData, ViewportCommand, Window,
+    self, pos2, vec2, Align, Align2, Area, CentralPanel, Color32, ComboBox, Context, Event, FontId,
+    Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Sense, Stroke, Ui, UserData,
+    ViewportCommand, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -153,7 +155,8 @@ impl FolderPicker {
                         self.entries.push(entry.path());
                     }
                 }
-                self.entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+                self.entries
+                    .sort_by(|a, b| a.file_name().cmp(&b.file_name()));
             }
             Err(e) => self.error = Some(format!("lecture impossible : {e}")),
         }
@@ -195,8 +198,16 @@ impl TargetEditor {
             extensions_text: target.extensions.join(", "),
             keywords_text: target.keywords.join(", "),
             mime_text: target.mime_types.join(", "),
-            min_size_text: if target.min_size_mb > 0.0 { fmt_mb(target.min_size_mb) } else { String::new() },
-            max_size_text: if target.max_size_mb > 0.0 { fmt_mb(target.max_size_mb) } else { String::new() },
+            min_size_text: if target.min_size_mb > 0.0 {
+                fmt_mb(target.min_size_mb)
+            } else {
+                String::new()
+            },
+            max_size_text: if target.max_size_mb > 0.0 {
+                fmt_mb(target.max_size_mb)
+            } else {
+                String::new()
+            },
             subfolders: target.subfolders,
             enabled: target.enabled,
             error: None,
@@ -221,9 +232,15 @@ impl TargetEditor {
             name,
             path: PathBuf::from(path_text),
             kind: self.kind,
-            extensions: split_list(&self.extensions_text).into_iter().map(|s| s.trim_start_matches('.').to_ascii_lowercase()).collect(),
+            extensions: split_list(&self.extensions_text)
+                .into_iter()
+                .map(|s| s.trim_start_matches('.').to_ascii_lowercase())
+                .collect(),
             keywords: split_list(&self.keywords_text),
-            mime_types: split_list(&self.mime_text).into_iter().map(|s| s.to_ascii_lowercase()).collect(),
+            mime_types: split_list(&self.mime_text)
+                .into_iter()
+                .map(|s| s.to_ascii_lowercase())
+                .collect(),
             min_size_mb: min,
             max_size_mb: max,
             subfolders: self.subfolders,
@@ -246,7 +263,9 @@ fn parse_mb(text: &str, label: &str) -> Result<f64, String> {
     }
     match t.parse::<f64>() {
         Ok(v) if v.is_finite() && v >= 0.0 => Ok(v),
-        _ => Err(format!("{label} invalide : « {text} » (nombre positif attendu, 0 = illimité)")),
+        _ => Err(format!(
+            "{label} invalide : « {text} » (nombre positif attendu, 0 = illimité)"
+        )),
     }
 }
 
@@ -288,6 +307,7 @@ impl RuntimeStatus {
 enum DashAction {
     Analyze,
     Sort,
+    Preview,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -312,10 +332,18 @@ pub struct ColdSortApp {
     stats: Stats,
     pending: u64,
     demo_pending: u64,
+    daily_counts: Vec<(String, u64)>,
     history_dirty: bool,
 
     active_job: Option<ActiveJob>,
     undo_running: bool,
+    preview_entries: Vec<HistoryEntry>,
+    preview_selected: HashSet<i64>,
+    preview_open: bool,
+    plan_in_progress: bool,
+    sim_decisions: Vec<HistoryEntry>,
+    config_import_open: bool,
+    config_import_path: String,
     paused: bool,
     shared_settings: Arc<RwLock<Settings>>,
     paused_flag: Arc<AtomicBool>,
@@ -371,7 +399,8 @@ impl ColdSortApp {
         let mut startup_warning: Option<String> = None;
         let (settings, history, entries, stats, pending, demo_pending) = if demo {
             let settings = Settings::demo();
-            let history = History::open_in_memory().unwrap_or_else(|_| History::open_in_memory().expect("historique mémoire"));
+            let history = History::open_in_memory()
+                .unwrap_or_else(|_| History::open_in_memory().expect("historique mémoire"));
             if let Err(e) = seed_demo(&history) {
                 startup_warning = Some(format!("données de démonstration partielles : {e}"));
             }
@@ -379,7 +408,14 @@ impl ColdSortApp {
             let mut stats = history.stats().unwrap_or_default();
             let demo_pending = 12u64;
             stats.pending = demo_pending;
-            (settings, history, entries, stats, demo_pending, demo_pending)
+            (
+                settings,
+                history,
+                entries,
+                stats,
+                demo_pending,
+                demo_pending,
+            )
         } else {
             let (mut settings, warning) = Settings::load_or_default(&config_path);
             settings.normalize();
@@ -388,7 +424,8 @@ impl ColdSortApp {
                 Ok(h) => h,
                 Err(e) => {
                     startup_warning = Some(format!("historique SQLite indisponible : {e}"));
-                    History::open_in_memory().unwrap_or_else(|_| History::open_in_memory().expect("historique mémoire"))
+                    History::open_in_memory()
+                        .unwrap_or_else(|_| History::open_in_memory().expect("historique mémoire"))
                 }
             };
             let entries = history.all().unwrap_or_default();
@@ -398,6 +435,7 @@ impl ColdSortApp {
             (settings, history, entries, stats, pending, 0)
         };
 
+        let daily_counts = history.daily_counts(7).unwrap_or_default();
         let watched_text = settings.watched_folder.display().to_string();
         let unsorted_text = settings.unsorted_folder.display().to_string();
         let screen = opts
@@ -431,9 +469,17 @@ impl ColdSortApp {
             stats,
             pending,
             demo_pending,
+            daily_counts,
             history_dirty: false,
             active_job: None,
             undo_running: false,
+            preview_entries: Vec::new(),
+            preview_selected: HashSet::new(),
+            preview_open: false,
+            plan_in_progress: false,
+            sim_decisions: Vec::new(),
+            config_import_open: false,
+            config_import_path: String::new(),
             paused: false,
             shared_settings,
             paused_flag,
@@ -492,10 +538,64 @@ impl ColdSortApp {
         self.screen = screen;
     }
 
+    fn handle_shortcuts(&mut self, ctx: &Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.preview_open {
+            self.preview_open = false;
+            return;
+        }
+        if self.config_import_open
+            || self.confirm_sort
+            || self.target_editor.is_some()
+            || self.picker.is_some()
+            || self.target_delete_confirm.is_some()
+        {
+            return;
+        }
+        let ctrl = ctx.input(|i| i.modifiers.command);
+        let shift = ctx.input(|i| i.modifiers.shift);
+        if !ctrl {
+            return;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if shift {
+                if self.active_job.is_none() && !self.plan_in_progress {
+                    self.start_job(JobMode::Simulate);
+                }
+            } else if self.active_job.is_none() && !self.plan_in_progress {
+                if self.settings.confirm_before_move || self.settings.simulation_default {
+                    self.confirm_sort = true;
+                } else {
+                    self.start_real_sort();
+                }
+            }
+            return;
+        }
+        let screen = if ctx.input(|i| i.key_pressed(egui::Key::Num1)) {
+            Some(Screen::Dashboard)
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Num2)) {
+            Some(Screen::Configuration)
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Num3)) {
+            Some(Screen::History)
+        } else {
+            None
+        };
+        if let Some(screen) = screen {
+            self.set_screen(screen);
+        }
+    }
+
     fn refresh_history(&mut self) {
         self.entries = self.history.all().unwrap_or_default();
+        self.daily_counts = self.history.daily_counts(7).unwrap_or_default();
         let mut s = self.history.stats().unwrap_or_default();
-        s.pending = if self.demo { self.demo_pending } else { self.pending };
+        s.pending = if self.demo {
+            self.demo_pending
+        } else {
+            self.pending
+        };
         self.stats = s;
     }
 
@@ -505,10 +605,12 @@ impl ColdSortApp {
         }
         let settings = self.settings.clone();
         let tx = self.tx.clone();
-        let _ = thread::Builder::new().name("coldsort-pending".into()).spawn(move || {
-            let n = count_pending(&settings);
-            let _ = tx.send(JobEvent::Pending(n));
-        });
+        let _ = thread::Builder::new()
+            .name("coldsort-pending".into())
+            .spawn(move || {
+                let n = count_pending(&settings);
+                let _ = tx.send(JobEvent::Pending(n));
+            });
     }
 
     /// Met à jour les réglages partagés et démarre/arrête la surveillance continue si besoin.
@@ -517,7 +619,8 @@ impl ColdSortApp {
             *shared = self.settings.clone();
         }
         self.paused_flag.store(self.paused, Ordering::Relaxed);
-        self.simulation_flag.store(self.settings.simulation_default, Ordering::Relaxed);
+        self.simulation_flag
+            .store(self.settings.simulation_default, Ordering::Relaxed);
         if self.demo {
             return;
         }
@@ -543,7 +646,9 @@ impl ColdSortApp {
             let spawned = thread::Builder::new()
                 .name("coldsort-watch".into())
                 .spawn(move || {
-                    run_watcher(settings, db_path, log_path, tx, paused, stop, simulation, job_lock, seen);
+                    run_watcher(
+                        settings, db_path, log_path, tx, paused, stop, simulation, job_lock, seen,
+                    );
                 });
             if spawned.is_ok() {
                 self.watcher_running = true;
@@ -585,7 +690,8 @@ impl ColdSortApp {
     }
 
     fn on_settings_edited(&mut self, old: Settings) {
-        if old.continuous_watch != self.settings.continuous_watch && self.settings.continuous_watch {
+        if old.continuous_watch != self.settings.continuous_watch && self.settings.continuous_watch
+        {
             self.paused = false;
         }
         if old.watched_folder != self.settings.watched_folder {
@@ -617,6 +723,9 @@ impl ColdSortApp {
     fn handle_event(&mut self, ev: JobEvent) {
         match ev {
             JobEvent::JobStarted { mode, total } => {
+                if mode == JobMode::Simulate {
+                    self.sim_decisions.clear();
+                }
                 self.active_job = Some(ActiveJob {
                     mode,
                     total,
@@ -625,15 +734,24 @@ impl ColdSortApp {
                     started: Instant::now(),
                 });
             }
-            JobEvent::Progress { done, total, current } => {
+            JobEvent::Progress {
+                done,
+                total,
+                current,
+            } => {
                 if let Some(job) = &mut self.active_job {
                     job.done = done;
                     job.total = total;
                     job.current = current;
                 }
             }
-            JobEvent::Decision(_) => {
+            JobEvent::Decision(entry) => {
                 self.history_dirty = true;
+                if self.active_job.as_ref().map(|j| j.mode) == Some(JobMode::Simulate)
+                    && entry.status == Status::Simulated
+                {
+                    self.sim_decisions.push(entry);
+                }
             }
             JobEvent::Pending(n) => {
                 if !self.demo {
@@ -642,7 +760,21 @@ impl ColdSortApp {
                 }
             }
             JobEvent::JobFinished(summary) => {
+                let had_job = self.active_job.is_some();
                 self.active_job = None;
+                if self.plan_in_progress {
+                    self.plan_in_progress = false;
+                    self.preview_entries.clear();
+                    self.preview_selected.clear();
+                } else if had_job && summary.mode == Some(JobMode::Simulate) {
+                    self.preview_entries = std::mem::take(&mut self.sim_decisions);
+                    self.preview_selected = self.preview_entries.iter().map(|e| e.id).collect();
+                    self.preview_open = !self.preview_entries.is_empty();
+                } else if had_job {
+                    self.preview_entries.clear();
+                    self.preview_selected.clear();
+                    self.preview_open = false;
+                }
                 self.history_dirty = true;
                 if !self.demo {
                     self.pending = summary.pending_after as u64;
@@ -652,16 +784,28 @@ impl ColdSortApp {
                 if let Some(fatal) = &summary.fatal {
                     self.toast(fatal.clone(), ToastKind::Error);
                 } else {
-                    let kind = if summary.errors > 0 { ToastKind::Warn } else { ToastKind::Success };
+                    let kind = if summary.errors > 0 {
+                        ToastKind::Warn
+                    } else {
+                        ToastKind::Success
+                    };
                     self.toast(summary_message(&summary), kind);
                 }
             }
-            JobEvent::UndoFinished { restored, failed, message } => {
+            JobEvent::UndoFinished {
+                restored,
+                failed,
+                message,
+            } => {
                 self.undo_running = false;
                 self.history_dirty = true;
                 self.selected.clear();
                 let kind = if failed > 0 {
-                    if restored > 0 { ToastKind::Warn } else { ToastKind::Error }
+                    if restored > 0 {
+                        ToastKind::Warn
+                    } else {
+                        ToastKind::Error
+                    }
                 } else {
                     ToastKind::Success
                 };
@@ -687,12 +831,23 @@ impl ColdSortApp {
 
     fn start_job(&mut self, mode: JobMode) {
         if self.demo {
-            self.toast("mode démo · aucune opération réelle n'est effectuée", ToastKind::Info);
+            self.toast(
+                "mode démo · aucune opération réelle n'est effectuée",
+                ToastKind::Info,
+            );
             return;
         }
         if self.active_job.is_some() {
             self.toast("une opération est déjà en cours", ToastKind::Info);
             return;
+        }
+        if mode == JobMode::Simulate {
+            self.sim_decisions.clear();
+            self.preview_open = false;
+        } else {
+            self.preview_entries.clear();
+            self.preview_selected.clear();
+            self.preview_open = false;
         }
         self.active_job = Some(ActiveJob {
             mode,
@@ -706,14 +861,19 @@ impl ColdSortApp {
         let log_path = self.log_path.clone();
         let job_lock = self.job_lock.clone();
         let tx = self.tx.clone();
-        let _ = thread::Builder::new().name("coldsort-job".into()).spawn(move || {
-            worker_run_job(settings, db_path, log_path, mode, job_lock, tx);
-        });
+        let _ = thread::Builder::new()
+            .name("coldsort-job".into())
+            .spawn(move || {
+                worker_run_job(settings, db_path, log_path, mode, job_lock, tx);
+            });
     }
 
     fn start_real_sort(&mut self) {
         if self.demo {
-            self.toast("mode démo · aucune opération réelle n'est effectuée", ToastKind::Info);
+            self.toast(
+                "mode démo · aucune opération réelle n'est effectuée",
+                ToastKind::Info,
+            );
             return;
         }
         if self.settings.simulation_default {
@@ -727,7 +887,10 @@ impl ColdSortApp {
 
     fn request_sort(&mut self) {
         if self.demo {
-            self.toast("mode démo · aucune opération réelle n'est effectuée", ToastKind::Info);
+            self.toast(
+                "mode démo · aucune opération réelle n'est effectuée",
+                ToastKind::Info,
+            );
             return;
         }
         if self.active_job.is_some() {
@@ -743,7 +906,10 @@ impl ColdSortApp {
 
     fn start_undo(&mut self, ids: Vec<i64>) {
         if self.demo {
-            self.toast("mode démo · aucune opération réelle n'est effectuée", ToastKind::Info);
+            self.toast(
+                "mode démo · aucune opération réelle n'est effectuée",
+                ToastKind::Info,
+            );
             return;
         }
         if self.undo_running {
@@ -759,9 +925,48 @@ impl ColdSortApp {
         let log_path = self.log_path.clone();
         let job_lock = self.job_lock.clone();
         let tx = self.tx.clone();
-        let _ = thread::Builder::new().name("coldsort-undo".into()).spawn(move || {
-            worker_undo(settings, db_path, log_path, ids, job_lock, tx);
+        let _ = thread::Builder::new()
+            .name("coldsort-undo".into())
+            .spawn(move || {
+                worker_undo(settings, db_path, log_path, ids, job_lock, tx);
+            });
+    }
+
+    fn start_plan(&mut self, paths: Vec<PathBuf>) {
+        if self.demo {
+            self.toast(
+                "mode démo · aucune opération réelle n'est effectuée",
+                ToastKind::Info,
+            );
+            return;
+        }
+        if self.active_job.is_some() {
+            self.toast("une opération est déjà en cours", ToastKind::Info);
+            return;
+        }
+        if paths.is_empty() {
+            return;
+        }
+        self.plan_in_progress = true;
+        self.preview_open = false;
+        let total = paths.len();
+        self.active_job = Some(ActiveJob {
+            mode: JobMode::Sort,
+            total,
+            done: 0,
+            current: "préparation…".into(),
+            started: Instant::now(),
         });
+        let settings = self.settings.clone();
+        let db_path = self.db_path.clone();
+        let log_path = self.log_path.clone();
+        let job_lock = self.job_lock.clone();
+        let tx = self.tx.clone();
+        let _ = thread::Builder::new()
+            .name("coldsort-plan".into())
+            .spawn(move || {
+                worker_run_paths(settings, db_path, log_path, paths, job_lock, tx);
+            });
     }
 
     fn start_ai_probe(&mut self) {
@@ -769,7 +974,10 @@ impl ColdSortApp {
             return;
         }
         if !self.settings.ai.enabled {
-            self.toast("activez l'IA locale pour tester la connexion", ToastKind::Info);
+            self.toast(
+                "activez l'IA locale pour tester la connexion",
+                ToastKind::Info,
+            );
             return;
         }
         let ai = self.settings.ai.clone();
@@ -777,10 +985,12 @@ impl ColdSortApp {
         self.ai_testing = true;
         self.ai_probe_message = None;
         self.ai_probe_ok = None;
-        let _ = thread::Builder::new().name("coldsort-ai-probe".into()).spawn(move || {
-            let result = OllamaClient::new(&ai).and_then(|c| c.probe());
-            let _ = tx.send(JobEvent::AiProbed(result));
-        });
+        let _ = thread::Builder::new()
+            .name("coldsort-ai-probe".into())
+            .spawn(move || {
+                let result = OllamaClient::new(&ai).and_then(|c| c.probe());
+                let _ = tx.send(JobEvent::AiProbed(result));
+            });
     }
 
     fn open_picker(&mut self, target: PickerTarget, start: &Path) {
@@ -793,7 +1003,10 @@ impl ColdSortApp {
             None => {
                 let mut t = TargetFolder::new(
                     "Nouveau dossier",
-                    self.settings.watched_folder.join("ColdSort").join("Nouveau dossier"),
+                    self.settings
+                        .watched_folder
+                        .join("ColdSort")
+                        .join("Nouveau dossier"),
                     FolderKind::Any,
                 );
                 t.enabled = true;
@@ -813,13 +1026,61 @@ impl ColdSortApp {
         .into_iter()
         .cloned()
         .collect();
-        let path = self.data_dir.join(format!("coldsort_historique_{}.csv", now_compact_string()));
+        let path = self
+            .data_dir
+            .join(format!("coldsort_historique_{}.csv", now_compact_string()));
         match export_csv(&filtered, &path) {
             Ok(()) => self.toast(
-                format!("export csv · {} décision(s) → {}", filtered.len(), path.display()),
+                format!(
+                    "export csv · {} décision(s) → {}",
+                    filtered.len(),
+                    path.display()
+                ),
                 ToastKind::Success,
             ),
             Err(e) => self.toast(format!("export csv impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    fn export_history_json(&mut self) {
+        let filtered: Vec<HistoryEntry> = filter_entries(
+            &self.entries,
+            &self.filter_text,
+            self.filter_method,
+            self.filter_status,
+        )
+        .into_iter()
+        .cloned()
+        .collect();
+        let path = self
+            .data_dir
+            .join(format!("coldsort_historique_{}.json", now_compact_string()));
+        match export_json(&filtered, &path) {
+            Ok(()) => self.toast(
+                format!(
+                    "export json · {} décision(s) → {}",
+                    filtered.len(),
+                    path.display()
+                ),
+                ToastKind::Success,
+            ),
+            Err(e) => self.toast(format!("export json impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    fn open_history_entry(&mut self, entry: &HistoryEntry) {
+        let target = if !entry.dest_path.is_empty() && Path::new(&entry.dest_path).exists() {
+            PathBuf::from(&entry.dest_path)
+        } else if !entry.source_path.is_empty() && Path::new(&entry.source_path).exists() {
+            PathBuf::from(&entry.source_path)
+        } else if !entry.dest_dir.is_empty() {
+            PathBuf::from(&entry.dest_dir)
+        } else {
+            PathBuf::from(&entry.source_dir)
+        };
+        match open_path(&target) {
+            Ok(()) => {}
+            Err(e) => self.toast(format!("ouverture impossible : {e}"), ToastKind::Error),
         }
     }
 
@@ -857,7 +1118,9 @@ impl ColdSortApp {
     }
 
     fn handle_screenshot_request(&mut self, ctx: &Context) {
-        let Some(req) = &mut self.screenshot else { return };
+        let Some(req) = &mut self.screenshot else {
+            return;
+        };
         if req.requested {
             if let Some(t) = req.requested_at {
                 if t.elapsed() > Duration::from_secs(8) {
@@ -874,7 +1137,6 @@ impl ColdSortApp {
             ctx.request_repaint();
         }
     }
-
 }
 
 mod config;
@@ -883,4 +1145,4 @@ mod history;
 mod launch;
 mod modals;
 
-use launch::{filter_entries, save_color_image};
+use launch::{filter_entries, open_path, save_color_image};

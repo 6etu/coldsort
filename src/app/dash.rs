@@ -1,5 +1,5 @@
-use super::*;
 use super::launch::*;
+use super::*;
 
 impl ColdSortApp {
     // ------------------------------------------------------------------ header / footer
@@ -22,7 +22,8 @@ impl ColdSortApp {
                     if ui::nav_tab(ui, "historique", current == Screen::History).clicked() {
                         go = Some(Screen::History);
                     }
-                    if ui::nav_tab(ui, "configuration", current == Screen::Configuration).clicked() {
+                    if ui::nav_tab(ui, "configuration", current == Screen::Configuration).clicked()
+                    {
                         go = Some(Screen::Configuration);
                     }
                     if ui::nav_tab(ui, "dashboard", current == Screen::Dashboard).clicked() {
@@ -33,7 +34,10 @@ impl ColdSortApp {
         );
         let r = resp.response.rect;
         ui.painter().line_segment(
-            [pos2(r.left(), r.bottom() - 0.5), pos2(r.right(), r.bottom() - 0.5)],
+            [
+                pos2(r.left(), r.bottom() - 0.5),
+                pos2(r.right(), r.bottom() - 0.5),
+            ],
             Stroke::new(1.0_f32, ui::BORDER_SOFT),
         );
         if let Some(s) = go {
@@ -47,21 +51,39 @@ impl ColdSortApp {
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.add_space(PAGE_MARGIN);
-                ui::label(ui, "local · 100 % rust · aucune donnée envoyée sur internet", 10.5, ui::MUTED_2);
+                ui::label(
+                    ui,
+                    "local · 100 % rust · aucune donnée envoyée sur internet",
+                    10.5,
+                    ui::MUTED_2,
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(PAGE_MARGIN);
-                    ui::label(ui, concat!("coldsort v", env!("CARGO_PKG_VERSION")), 10.5, ui::MUTED_2);
+                    ui::label(
+                        ui,
+                        concat!("coldsort v", env!("CARGO_PKG_VERSION")),
+                        10.5,
+                        ui::MUTED_2,
+                    );
                 });
             },
         );
         let r = resp.response.rect;
         ui.painter().line_segment(
-            [pos2(r.left(), r.top() + 0.5), pos2(r.right(), r.top() + 0.5)],
+            [
+                pos2(r.left(), r.top() + 0.5),
+                pos2(r.right(), r.top() + 0.5),
+            ],
             Stroke::new(1.0_f32, ui::BORDER_SOFT),
         );
     }
 
-    pub(super) fn render_page_scroll(&mut self, ui: &mut Ui, screen: Screen, add: impl FnOnce(&mut Self, &mut Ui)) {
+    pub(super) fn render_page_scroll(
+        &mut self,
+        ui: &mut Ui,
+        screen: Screen,
+        add: impl FnOnce(&mut Self, &mut Ui),
+    ) {
         let idx = screen.index();
         ScrollArea::vertical()
             .id_salt(("coldsort-page", idx))
@@ -105,6 +127,12 @@ impl ColdSortApp {
                     }
                     if ui::button(ui, "Analyser maintenant", BtnKind::Secondary, 36.0).clicked() {
                         action = Some(DashAction::Analyze);
+                    }
+                    if !self.preview_entries.is_empty() && !busy {
+                        let label = format!("aperçu du plan ({})", self.preview_entries.len());
+                        if ui::button(ui, &label, BtnKind::Secondary, 36.0).clicked() {
+                            action = Some(DashAction::Preview);
+                        }
                     }
                 });
             });
@@ -158,7 +186,11 @@ impl ColdSortApp {
                     ui::label(ui, truncate_chars(&desc, 86), 11.0, ui::MUTED);
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let pause_label = if paused { "reprendre" } else { "mettre en pause" };
+                    let pause_label = if paused {
+                        "reprendre"
+                    } else {
+                        "mettre en pause"
+                    };
                     ui.add_enabled_ui(continuous, |ui| {
                         if ui::button(ui, pause_label, BtnKind::Ghost, 30.0).clicked() {
                             pause_clicked = true;
@@ -189,7 +221,10 @@ impl ColdSortApp {
                 self.paused = false;
                 self.toast("surveillance auto activée", ToastKind::Info);
             } else {
-                self.toast("surveillance auto désactivée · tri à la demande", ToastKind::Info);
+                self.toast(
+                    "surveillance auto désactivée · tri à la demande",
+                    ToastKind::Info,
+                );
             }
             self.mark_dirty();
             self.sync_runtime();
@@ -198,11 +233,20 @@ impl ColdSortApp {
             self.settings.simulation_default = sim_local;
             self.simulation_flag.store(sim_local, Ordering::Relaxed);
             if sim_local {
-                self.toast("simulation activée · aucun fichier ne sera déplacé", ToastKind::Info);
+                self.toast(
+                    "simulation activée · aucun fichier ne sera déplacé",
+                    ToastKind::Info,
+                );
             } else if self.settings.continuous_watch {
-                self.toast("simulation désactivée · la surveillance auto trie désormais réellement", ToastKind::Warn);
+                self.toast(
+                    "simulation désactivée · la surveillance auto trie désormais réellement",
+                    ToastKind::Warn,
+                );
             } else {
-                self.toast("simulation désactivée · « Trier maintenant » déplacera réellement", ToastKind::Warn);
+                self.toast(
+                    "simulation désactivée · « Trier maintenant » déplacera réellement",
+                    ToastKind::Warn,
+                );
             }
             self.mark_dirty();
             self.sync_runtime();
@@ -212,6 +256,7 @@ impl ColdSortApp {
             match act {
                 DashAction::Analyze => self.start_job(JobMode::Simulate),
                 DashAction::Sort => self.request_sort(),
+                DashAction::Preview => self.preview_open = true,
             }
         }
 
@@ -220,11 +265,31 @@ impl ColdSortApp {
         // --- Compteurs ---
         let stats = self.stats;
         let cards: [(&str, String, &str); 5] = [
-            ("fichiers analysés", format_count_fr(stats.analyzed as f64), "décisions journalisées"),
-            ("déplacés", format_count_fr(stats.moved as f64), "fichiers réellement triés"),
-            ("en attente", format_count_fr(stats.pending as f64), "dans le dossier surveillé"),
-            ("erreurs", format_count_fr(stats.errors as f64), "à vérifier dans l'historique"),
-            ("espace libéré", format_bytes_fr(stats.freed_bytes as f64), "sur le disque"),
+            (
+                "fichiers analysés",
+                format_count_fr(stats.analyzed as f64),
+                "décisions journalisées",
+            ),
+            (
+                "déplacés",
+                format_count_fr(stats.moved as f64),
+                "fichiers réellement triés",
+            ),
+            (
+                "en attente",
+                format_count_fr(stats.pending as f64),
+                "dans le dossier surveillé",
+            ),
+            (
+                "erreurs",
+                format_count_fr(stats.errors as f64),
+                "à vérifier dans l'historique",
+            ),
+            (
+                "espace libéré",
+                format_bytes_fr(stats.freed_bytes as f64),
+                "sur le disque",
+            ),
         ];
         let gap = 18.0;
         let card_w = (ui.available_width() - gap * 4.0) / 5.0;
@@ -245,6 +310,35 @@ impl ColdSortApp {
         });
         ui.add_space(10.0);
         ui::hsep(ui, ui.available_width());
+
+        if !self.preview_entries.is_empty() && self.active_job.is_none() && !self.plan_in_progress {
+            let selected = self.preview_selected.len();
+            ui::card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui::label(ui, "plan de triage prêt", 13.0, ui::TEXT);
+                        ui::label(
+                            ui,
+                            format!(
+                                "{} fichier(s) simulé(s) · {} sélectionné(s) · aucun déplacement avant validation",
+                                self.preview_entries.len(),
+                                selected
+                            ),
+                            10.5,
+                            ui::MUTED,
+                        );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui::button(ui, "ouvrir l'aperçu", BtnKind::Primary, 30.0).clicked() {
+                            self.preview_open = true;
+                        }
+                    });
+                });
+            });
+            ui.add_space(10.0);
+        }
 
         ui.add_space(14.0);
 
@@ -306,9 +400,19 @@ impl ColdSortApp {
             if entries.is_empty() {
                 ui.add_space(24.0);
                 ui.vertical_centered(|ui| {
-                    ui::label(ui, "aucun fichier traité pour le moment", 12.0, ui::TEXT_SOFT);
+                    ui::label(
+                        ui,
+                        "aucun fichier traité pour le moment",
+                        12.0,
+                        ui::TEXT_SOFT,
+                    );
                     ui.add_space(4.0);
-                    ui::label(ui, "lancez « Analyser maintenant » pour découvrir ce que ferait ColdSort", 10.5, ui::MUTED);
+                    ui::label(
+                        ui,
+                        "lancez « Analyser maintenant » pour découvrir ce que ferait ColdSort",
+                        10.5,
+                        ui::MUTED,
+                    );
                 });
                 ui.add_space(24.0);
             } else {
@@ -318,7 +422,8 @@ impl ColdSortApp {
                         ui.spacing_mut().item_spacing.x = gap;
                         cell(ui, file_w, |ui| {
                             let name = truncate_chars(&e.file_name, 34);
-                            ui.add(egui::Label::new(ui::mono(name, 12.0, ui::TEXT)).truncate()).on_hover_text(e.explanation.clone());
+                            ui.add(egui::Label::new(ui::mono(name, 12.0, ui::TEXT)).truncate())
+                                .on_hover_text(e.explanation.clone());
                         });
                         cell(ui, dest_w, |ui| {
                             let dest = if e.dest_dir.is_empty() {
@@ -326,7 +431,10 @@ impl ColdSortApp {
                             } else {
                                 truncate_chars(&tail_components(&e.dest_dir, 2), 25)
                             };
-                            ui.add(egui::Label::new(ui::mono(dest, 11.0, ui::TEXT_SOFT)).truncate()).on_hover_text(format!("{} → {}", e.dest_dir, e.dest_path));
+                            ui.add(
+                                egui::Label::new(ui::mono(dest, 11.0, ui::TEXT_SOFT)).truncate(),
+                            )
+                            .on_hover_text(format!("{} → {}", e.dest_dir, e.dest_path));
                         });
                         cell(ui, method_w, |ui| {
                             method_chip(ui, e.method);
@@ -355,10 +463,20 @@ impl ColdSortApp {
     pub(super) fn render_activity_card(&mut self, ui: &mut Ui, col_w: f32) {
         let inner_w = col_w - 32.0;
         // Répartition par dossier cible.
-        let mut counts: Vec<(String, u64)> = self.settings.targets.iter().map(|t| (t.name.clone(), 0u64)).collect();
+        let mut counts: Vec<(String, u64)> = self
+            .settings
+            .targets
+            .iter()
+            .map(|t| (t.name.clone(), 0u64))
+            .collect();
         for e in &self.entries {
             if matches!(e.status, Status::Moved | Status::Simulated) {
-                if let Some(pos) = self.settings.targets.iter().position(|t| path_starts_with(&e.dest_dir, &t.path)) {
+                if let Some(pos) = self
+                    .settings
+                    .targets
+                    .iter()
+                    .position(|t| path_starts_with(&e.dest_dir, &t.path))
+                {
                     counts[pos].1 += 1;
                 }
             }
@@ -368,14 +486,10 @@ impl ColdSortApp {
         counts.truncate(7);
         let max_count = counts.iter().map(|(_, c)| *c).max().unwrap_or(1).max(1);
 
-        let job_info = self.active_job.as_ref().map(|j| {
-            (
-                j.mode,
-                j.done,
-                j.total,
-                j.current.clone(),
-            )
-        });
+        let job_info = self
+            .active_job
+            .as_ref()
+            .map(|j| (j.mode, j.done, j.total, j.current.clone()));
         let continuous = self.settings.continuous_watch;
         let paused = self.paused;
         let sim = self.settings.simulation_default;
@@ -404,10 +518,62 @@ impl ColdSortApp {
                             ui::label(ui, format_int_fr(*count), 11.5, ui::TEXT);
                         });
                     });
-                    progress_bar(ui, *count as f32 / max_count as f32, 3.0, ui::BORDER_SOFT, ui::TEXT_SOFT);
+                    progress_bar(
+                        ui,
+                        *count as f32 / max_count as f32,
+                        3.0,
+                        ui::BORDER_SOFT,
+                        ui::TEXT_SOFT,
+                    );
                     ui.add_space(4.0);
                 }
             }
+            ui.add_space(6.0);
+            ui::label(ui, "activité · 7 derniers jours", 10.5, ui::MUTED);
+            ui.add_space(4.0);
+            let max = self
+                .daily_counts
+                .iter()
+                .map(|(_, c)| *c)
+                .max()
+                .unwrap_or(0)
+                .max(1);
+            let slot = (inner_w - 12.0) / 7.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (date, count) in &self.daily_counts {
+                    ui.vertical(|ui| {
+                        ui.set_width(slot);
+                        ui.horizontal(|ui| {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui::label(
+                                    ui,
+                                    format_int_fr(*count),
+                                    9.0,
+                                    if *count > 0 {
+                                        ui::TEXT_SOFT
+                                    } else {
+                                        ui::MUTED_2
+                                    },
+                                );
+                            });
+                        });
+                        progress_bar(
+                            ui,
+                            *count as f32 / max as f32,
+                            8.0,
+                            ui::BORDER_SOFT,
+                            if *count > 0 {
+                                ui::TEXT_SOFT
+                            } else {
+                                ui::BORDER_SOFT
+                            },
+                        );
+                        ui::label(ui, date.get(5..).unwrap_or(date), 8.5, ui::MUTED_2);
+                    });
+                }
+            });
+            ui.add_space(6.0);
             ui::hsep(ui, inner_w);
             ui.add_space(8.0);
 
@@ -415,12 +581,35 @@ impl ColdSortApp {
                 ui.horizontal(|ui| {
                     ui::label(ui, "activité en cours", 10.5, ui::MUTED);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui::label(ui, mode.label_fr(), 10.5, if mode == JobMode::Sort { ui::TEXT } else { ui::TEXT_SOFT });
+                        ui::label(
+                            ui,
+                            mode.label_fr(),
+                            10.5,
+                            if mode == JobMode::Sort {
+                                ui::TEXT
+                            } else {
+                                ui::TEXT_SOFT
+                            },
+                        );
                     });
                 });
                 ui.add_space(6.0);
-                let frac = if total == 0 { 0.0 } else { (done as f32 / total as f32).clamp(0.0, 1.0) };
-                progress_bar(ui, frac, 5.0, ui::BORDER_SOFT, if mode == JobMode::Sort { ui::TEXT } else { ui::TEXT_SOFT });
+                let frac = if total == 0 {
+                    0.0
+                } else {
+                    (done as f32 / total as f32).clamp(0.0, 1.0)
+                };
+                progress_bar(
+                    ui,
+                    frac,
+                    5.0,
+                    ui::BORDER_SOFT,
+                    if mode == JobMode::Sort {
+                        ui::TEXT
+                    } else {
+                        ui::TEXT_SOFT
+                    },
+                );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui::label(ui, truncate_chars(&current, 30), 10.5, ui::TEXT_SOFT);
@@ -439,8 +628,21 @@ impl ColdSortApp {
                     format!("active · toutes les {interval} s")
                 };
                 info_row(ui, "moteur", "rust · egui · local", ui::TEXT_SOFT);
-                info_row(ui, "surveillance", &surveillance, if continuous && !paused { ui::TEXT } else { ui::TEXT_SOFT });
-                let ai_label = if ai_enabled { format!("activée · {ai_model}") } else { "désactivée".to_string() };
+                info_row(
+                    ui,
+                    "surveillance",
+                    &surveillance,
+                    if continuous && !paused {
+                        ui::TEXT
+                    } else {
+                        ui::TEXT_SOFT
+                    },
+                );
+                let ai_label = if ai_enabled {
+                    format!("activée · {ai_model}")
+                } else {
+                    "désactivée".to_string()
+                };
                 info_row(
                     ui,
                     "ia locale",

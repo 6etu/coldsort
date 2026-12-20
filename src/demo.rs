@@ -79,7 +79,8 @@ pub fn seed_demo(history: &History) -> Result<(), String> {
         dest_rel: "Archives".into(),
         method: Method::Analysis,
         status: Status::Moved,
-        explanation: "type réel archive (ZIP) · extension .zip correspondant au dossier « Archives »".into(),
+        explanation:
+            "type réel archive (ZIP) · extension .zip correspondant au dossier « Archives »".into(),
         kind: FileKind::Archive,
         size: 248_000_000,
     });
@@ -109,7 +110,8 @@ pub fn seed_demo(history: &History) -> Result<(), String> {
         dest_rel: "Images".into(),
         method: Method::Analysis,
         status: Status::Moved,
-        explanation: "type réel image (JPEG) · extension .jpg correspondant au dossier « Images »".into(),
+        explanation: "type réel image (JPEG) · extension .jpg correspondant au dossier « Images »"
+            .into(),
         kind: FileKind::Image,
         size: 4_200_000,
     });
@@ -119,7 +121,8 @@ pub fn seed_demo(history: &History) -> Result<(), String> {
         dest_rel: "Audio".into(),
         method: Method::Analysis,
         status: Status::Moved,
-        explanation: "type réel audio (MP3) · extension .mp3 correspondant au dossier « Audio »".into(),
+        explanation: "type réel audio (MP3) · extension .mp3 correspondant au dossier « Audio »"
+            .into(),
         kind: FileKind::Audio,
         size: 7_500_000,
     });
@@ -243,7 +246,9 @@ pub fn seed_demo(history: &History) -> Result<(), String> {
     }
 
     for row in rows {
-        let ts = (now - Duration::minutes(row.minutes_ago)).format("%Y-%m-%d %H:%M:%S").to_string();
+        let ts = (now - Duration::minutes(row.minutes_ago))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
         let dest_dir = format!("{root}/{}", row.dest_rel);
         let dest_path = if row.status == Status::Undone {
             format!("{source_dir}/{}", row.file_name)

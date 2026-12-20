@@ -1,11 +1,20 @@
 //! Historique SQLite des décisions, statistiques et export CSV.
 
 use crate::model::{FileKind, Method, Stats, Status};
+use chrono::{Duration, Local};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-#[derive(Clone, Debug)]
+fn hamming_distance(a: &str, b: &str) -> u32 {
+    a.bytes()
+        .zip(b.bytes())
+        .map(|(x, y)| (x ^ y).count_ones())
+        .sum()
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct HistoryEntry {
     pub id: i64,
     pub timestamp: String,
@@ -53,9 +62,11 @@ pub struct History {
 impl History {
     pub fn open(path: &Path) -> Result<Self, String> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("création du dossier d'historique : {e}"))?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("création du dossier d'historique : {e}"))?;
         }
-        let conn = Connection::open(path).map_err(|e| format!("ouverture de l'historique : {e}"))?;
+        let conn =
+            Connection::open(path).map_err(|e| format!("ouverture de l'historique : {e}"))?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         let h = Self { conn };
@@ -64,7 +75,8 @@ impl History {
     }
 
     pub fn open_in_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory().map_err(|e| format!("ouverture de l'historique mémoire : {e}"))?;
+        let conn = Connection::open_in_memory()
+            .map_err(|e| format!("ouverture de l'historique mémoire : {e}"))?;
         let h = Self { conn };
         h.migrate()?;
         Ok(h)
@@ -90,7 +102,11 @@ impl History {
                     undone INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_history_hash ON history(content_hash);
-                CREATE INDEX IF NOT EXISTS idx_history_status ON history(status);",
+                CREATE INDEX IF NOT EXISTS idx_history_status ON history(status);
+                CREATE TABLE IF NOT EXISTS image_phash (
+                    history_id INTEGER PRIMARY KEY,
+                    phash TEXT NOT NULL
+                );",
             )
             .map_err(|e| format!("création du schéma d'historique : {e}"))
     }
@@ -118,7 +134,50 @@ impl History {
             )
             .map_err(|e| format!("écriture dans l'historique : {e}"))?;
         let id = self.conn.last_insert_rowid();
-        self.get(id)?.ok_or_else(|| "entrée d'historique introuvable après insertion".to_string())
+        self.get(id)?
+            .ok_or_else(|| "entrée d'historique introuvable après insertion".to_string())
+    }
+
+    /// Stocke l'empreinte perceptive d'une image (pour les doublons visuels).
+    pub fn store_phash(&self, history_id: i64, phash: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO image_phash (history_id, phash) VALUES (?1, ?2)",
+                params![history_id, phash],
+            )
+            .map_err(|e| format!("écriture de l'empreinte perceptive : {e}"))?;
+        Ok(())
+    }
+
+    /// Cherche un déplacement actif dont l'image est visuellement proche (distance ≤ max_distance).
+    pub fn find_near_duplicate(
+        &self,
+        phash: &str,
+        max_distance: u32,
+    ) -> Result<Option<HistoryEntry>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT h.id, p.phash FROM history h
+                 JOIN image_phash p ON p.history_id = h.id
+                 WHERE h.status = 'deplace' AND h.undone = 0",
+            )
+            .map_err(|e| format!("préparation des doublons visuels : {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| format!("lecture des doublons visuels : {e}"))?;
+        for row in rows {
+            let (id, other) =
+                row.map_err(|e| format!("ligne de doublon visuel illisible : {e}"))?;
+            if hamming_distance(&other, phash) <= max_distance {
+                if let Ok(Some(entry)) = self.get(id) {
+                    return Ok(Some(entry));
+                }
+            }
+        }
+        Ok(None)
     }
 
     pub fn get(&self, id: i64) -> Result<Option<HistoryEntry>, String> {
@@ -216,6 +275,39 @@ impl History {
             .map_err(|e| format!("recherche de doublon : {e}"))
     }
 
+    /// Compteurs par jour pour les 7 derniers jours (zéro compris), du plus ancien au plus récent.
+    pub fn daily_counts(&self, days: usize) -> Result<Vec<(String, u64)>, String> {
+        let cutoff = (Local::now() - Duration::days(days as i64))
+            .format("%Y-%m-%d")
+            .to_string();
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT substr(timestamp, 1, 10) AS d, COUNT(*) FROM history
+                 WHERE timestamp >= ?1 GROUP BY d",
+            )
+            .map_err(|e| format!("préparation du compteur journalier : {e}"))?;
+        let rows = stmt
+            .query_map([cutoff], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
+            })
+            .map_err(|e| format!("lecture du compteur journalier : {e}"))?;
+        let mut found: HashMap<String, u64> = HashMap::new();
+        for row in rows {
+            let (day, count) = row.map_err(|e| format!("ligne journalière illisible : {e}"))?;
+            found.insert(day, count);
+        }
+        let mut out = Vec::with_capacity(days);
+        for i in 0..days {
+            let day = (Local::now() - Duration::days(i as i64))
+                .format("%Y-%m-%d")
+                .to_string();
+            out.push((day.clone(), *found.get(&day).unwrap_or(&0)));
+        }
+        out.reverse();
+        Ok(out)
+    }
+
     /// Somme des tailles par dossier de destination (pour la répartition du tableau de bord).
     pub fn counts_by_dest(&self) -> Result<Vec<(String, u64)>, String> {
         let mut stmt = self
@@ -226,7 +318,9 @@ impl History {
             )
             .map_err(|e| format!("préparation de la répartition : {e}"))?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64)))
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
+            })
             .map_err(|e| format!("lecture de la répartition : {e}"))?;
         let mut out = Vec::new();
         for row in rows {
@@ -296,15 +390,33 @@ pub fn export_csv(entries: &[HistoryEntry], path: &Path) -> Result<(), String> {
             kind.label_fr().to_string(),
             e.file_size.to_string(),
             e.content_hash.clone().unwrap_or_default(),
-            if e.undone { "oui".to_string() } else { "non".to_string() },
+            if e.undone {
+                "oui".to_string()
+            } else {
+                "non".to_string()
+            },
         ];
-        writer.write_record(row).map_err(|e| format!("écriture d'une ligne CSV : {e}"))?;
+        writer
+            .write_record(row)
+            .map_err(|e| format!("écriture d'une ligne CSV : {e}"))?;
     }
-    let data = writer.into_inner().map_err(|e| format!("finalisation CSV : {e}"))?;
+    let data = writer
+        .into_inner()
+        .map_err(|e| format!("finalisation CSV : {e}"))?;
     let mut output = Vec::with_capacity(data.len() + 3);
     output.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
     output.extend_from_slice(&data);
     fs::write(path, output).map_err(|e| format!("écriture du fichier CSV {} : {e}", path.display()))
+}
+
+/// Exporte les entrées en JSON lisible (pour un transfert ou un traitement externe).
+pub fn export_json(entries: &[HistoryEntry], path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("création du dossier d'export : {e}"))?;
+    }
+    let json =
+        serde_json::to_string_pretty(entries).map_err(|e| format!("sérialisation JSON : {e}"))?;
+    fs::write(path, json).map_err(|e| format!("écriture du fichier JSON {} : {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -331,10 +443,15 @@ mod tests {
     #[test]
     fn historique_stats_et_doublons() {
         let h = History::open_in_memory().unwrap();
-        let a = h.insert(&sample("facture.pdf", Status::Moved, Some("abc123"), 1000)).unwrap();
-        h.insert(&sample("scan.pdf", Status::Simulated, Some("zzz"), 500)).unwrap();
-        h.insert(&sample("casse.pdf", Status::Error, None, 700)).unwrap();
-        h.insert(&sample("copie.pdf", Status::Moved, Some("abc123"), 1000)).unwrap();
+        let a = h
+            .insert(&sample("facture.pdf", Status::Moved, Some("abc123"), 1000))
+            .unwrap();
+        h.insert(&sample("scan.pdf", Status::Simulated, Some("zzz"), 500))
+            .unwrap();
+        h.insert(&sample("casse.pdf", Status::Error, None, 700))
+            .unwrap();
+        h.insert(&sample("copie.pdf", Status::Moved, Some("abc123"), 1000))
+            .unwrap();
         assert_eq!(h.all().unwrap().len(), 4);
         let s = h.stats().unwrap();
         assert_eq!(s.analyzed, 4);
@@ -351,9 +468,27 @@ mod tests {
     }
 
     #[test]
+    fn compteurs_journaliers_sur_sept_jours() {
+        let h = History::open_in_memory().unwrap();
+        let mut entry = sample("a.pdf", Status::Moved, Some("a"), 10);
+        entry.timestamp = crate::model::now_local_string();
+        h.insert(&entry).unwrap();
+        let counts = h.daily_counts(7).unwrap();
+        assert_eq!(counts.len(), 7);
+        assert_eq!(counts.last().unwrap().1, 1);
+    }
+
+    #[test]
     fn export_csv_avec_bom_et_echappement() {
         let h = History::open_in_memory().unwrap();
-        let e = h.insert(&sample("facture, janvier.pdf", Status::Moved, Some("abc"), 10)).unwrap();
+        let e = h
+            .insert(&sample(
+                "facture, janvier.pdf",
+                Status::Moved,
+                Some("abc"),
+                10,
+            ))
+            .unwrap();
         let dir = std::env::temp_dir().join(format!("coldsort-csv-{}", std::process::id()));
         let path = dir.join("export.csv");
         export_csv(&[e], &path).unwrap();

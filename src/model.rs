@@ -309,7 +309,10 @@ mod tests {
 
     #[test]
     fn normalisation_retire_les_accents() {
-        assert_eq!(normalize_text("Facture ÉLECTRICITÉ — reçu"), "facture electricite recu");
+        assert_eq!(
+            normalize_text("Facture ÉLECTRICITÉ — reçu"),
+            "facture electricite recu"
+        );
         assert_eq!(normalize_text("  CV_Teo  "), "cv teo");
     }
 
@@ -332,7 +335,10 @@ mod tests {
     #[test]
     fn troncature_et_derniers_composants() {
         assert_eq!(truncate_chars("facture_electricite.pdf", 10), "facture_e…");
-        assert_eq!(tail_components(r"C:\Users\Teo\Downloads\ColdSort\Documents", 2), "ColdSort/Documents");
+        assert_eq!(
+            tail_components(r"C:\Users\Teo\Downloads\ColdSort\Documents", 2),
+            "ColdSort/Documents"
+        );
         assert_eq!(tail_components("C:/Users/Teo/Downloads", 1), "Downloads");
     }
 }

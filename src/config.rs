@@ -147,33 +147,34 @@ impl TargetFolder {
 
     pub fn extension_matches(&self, ext: &str) -> bool {
         let e = ext.trim_start_matches('.').to_ascii_lowercase();
-        self.extensions.iter().any(|x| x == &e)
+        self.extensions.iter().any(|x| wildcard_match(x, &e))
     }
 
     pub fn mime_matches(&self, mime: &str) -> bool {
         let m = mime.to_ascii_lowercase();
-        self.mime_types.iter().any(|pattern| {
-            let p = pattern.to_ascii_lowercase();
-            if p == "*/*" || p == "*" {
-                true
-            } else if let Some(prefix) = p.strip_suffix("/*") {
-                m.starts_with(&format!("{prefix}/"))
-            } else {
-                m == p
-            }
-        })
+        self.mime_types
+            .iter()
+            .any(|pattern| wildcard_match(&pattern.to_ascii_lowercase(), &m))
     }
 
     /// Toutes les familles de conditions renseignées doivent correspondre (ET),
     /// chaque famille étant une alternative (OU).
-    pub fn matches_conditions(&self, ext: &str, mime: &str, size_mb: f64, haystack_norm: &str) -> bool {
+    pub fn matches_conditions(&self, ext: &str, mime: &str, size_mb: f64, haystack: &str) -> bool {
+        let haystack_norm = normalize_text(haystack);
         if !self.extensions.is_empty() && !self.extension_matches(ext) {
             return false;
         }
         if !self.keywords.is_empty() {
             let found = self.keywords.iter().any(|kw| {
                 let norm = normalize_text(kw);
-                keyword_in_text(&norm, haystack_norm)
+                if kw.contains('*') || kw.contains('?') {
+                    wildcard_match(
+                        &normalize_pattern_text(kw),
+                        &normalize_pattern_text(haystack),
+                    )
+                } else {
+                    keyword_in_text(&norm, &haystack_norm)
+                }
             });
             if !found {
                 return false;
@@ -190,6 +191,53 @@ impl TargetFolder {
         }
         true
     }
+}
+
+/// Correspondance simple de motifs `*` (n'importe quelle séquence) et `?` (un caractère).
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let mut dp = vec![vec![false; t.len() + 1]; p.len() + 1];
+    dp[0][0] = true;
+    for i in 1..=p.len() {
+        if p[i - 1] == '*' {
+            dp[i][0] = dp[i - 1][0];
+        }
+    }
+    for i in 1..=p.len() {
+        for j in 1..=t.len() {
+            dp[i][j] = match p[i - 1] {
+                '*' => dp[i - 1][j] || dp[i][j - 1],
+                '?' => dp[i - 1][j - 1],
+                c => c == t[j - 1] && dp[i - 1][j - 1],
+            };
+        }
+    }
+    dp[p.len()][t.len()]
+}
+
+/// Normalise un texte pour les motifs tout en préservant `*` et `?`.
+fn normalize_pattern_text(input: &str) -> String {
+    let mut out = String::new();
+    let mut last_space = true;
+    for ch in input.chars() {
+        if ch == '*' || ch == '?' {
+            out.push(ch);
+            last_space = true;
+            continue;
+        }
+        let normalized = normalize_text(&ch.to_string());
+        if normalized.is_empty() {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        } else {
+            out.push_str(&normalized);
+            last_space = false;
+        }
+    }
+    out.trim().to_string()
 }
 
 /// Comportement quand aucune catégorie ne correspond.
@@ -246,6 +294,9 @@ pub struct Settings {
     pub simulation_default: bool,
     pub confirm_before_move: bool,
     pub continuous_watch: bool,
+    /// Lance l'application à chaque ouverture de session utilisateur.
+    #[serde(default)]
+    pub launch_at_startup: bool,
     pub rename_conflicts: bool,
     pub detect_duplicates: bool,
     pub fallback_mode: FallbackMode,
@@ -267,7 +318,8 @@ impl Settings {
         let root = downloads.join("ColdSort");
         let mut targets = Vec::new();
 
-        let mut documents = TargetFolder::new("Documents", root.join("Documents"), FolderKind::Documents);
+        let mut documents =
+            TargetFolder::new("Documents", root.join("Documents"), FolderKind::Documents);
         documents.extensions = vec![
             "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "xlsx", "xls", "ods", "pptx", "ppt",
             "odp", "csv", "epub",
@@ -279,38 +331,46 @@ impl Settings {
         targets.push(documents);
 
         let mut images = TargetFolder::new("Images", root.join("Images"), FolderKind::Images);
-        images.extensions = vec!["jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "svg", "heic", "avif"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        images.extensions = vec![
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "tif", "tiff", "svg", "heic", "avif",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
         targets.push(images);
 
         let mut videos = TargetFolder::new("Vidéos", root.join("Vidéos"), FolderKind::Videos);
-        videos.extensions = vec!["mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v", "mpg", "mpeg", "3gp"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        videos.extensions = vec![
+            "mp4", "mkv", "avi", "mov", "webm", "wmv", "flv", "m4v", "mpg", "mpeg", "3gp",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
         targets.push(videos);
 
         let mut audio = TargetFolder::new("Audio", root.join("Audio"), FolderKind::Audio);
-        audio.extensions = vec!["mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus", "mid", "midi"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        audio.extensions = vec![
+            "mp3", "wav", "flac", "ogg", "m4a", "aac", "wma", "opus", "mid", "midi",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
         targets.push(audio);
 
-        let mut archives = TargetFolder::new("Archives", root.join("Archives"), FolderKind::Archives);
+        let mut archives =
+            TargetFolder::new("Archives", root.join("Archives"), FolderKind::Archives);
         archives.extensions = vec!["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "tgz"]
             .into_iter()
             .map(String::from)
             .collect();
         targets.push(archives);
 
-        let mut programs = TargetFolder::new("Programmes", root.join("Programmes"), FolderKind::Programs);
+        let mut programs =
+            TargetFolder::new("Programmes", root.join("Programmes"), FolderKind::Programs);
         programs.extensions = vec![
-            "exe", "msi", "bat", "cmd", "ps1", "com", "scr", "appx", "msix", "deb", "rpm", "apk", "sh",
-            "rs", "py", "js", "ts", "c", "cpp", "h", "java", "go", "cs", "php", "rb", "html", "css",
-            "json", "yaml", "yml", "toml", "xml", "sql",
+            "exe", "msi", "bat", "cmd", "ps1", "com", "scr", "appx", "msix", "deb", "rpm", "apk",
+            "sh", "rs", "py", "js", "ts", "c", "cpp", "h", "java", "go", "cs", "php", "rb", "html",
+            "css", "json", "yaml", "yml", "toml", "xml", "sql",
         ]
         .into_iter()
         .map(String::from)
@@ -328,6 +388,7 @@ impl Settings {
             simulation_default: true,
             confirm_before_move: true,
             continuous_watch: true,
+            launch_at_startup: false,
             rename_conflicts: true,
             detect_duplicates: true,
             fallback_mode: FallbackMode::Divers,
@@ -378,14 +439,18 @@ impl Settings {
             Err(e) => {
                 let mut settings = Settings::default();
                 settings.normalize();
-                (settings, Some(format!("lecture de la configuration impossible : {e}")))
+                (
+                    settings,
+                    Some(format!("lecture de la configuration impossible : {e}")),
+                )
             }
         }
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("création du dossier de configuration : {e}"))?;
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("création du dossier de configuration : {e}"))?;
         }
         let text = toml::to_string_pretty(self).map_err(|e| format!("sérialisation TOML : {e}"))?;
         fs::write(path, text).map_err(|e| format!("écriture de {} : {e}", path.display()))
@@ -411,7 +476,10 @@ impl Settings {
             target.name = target.name.trim().to_string();
             target.extensions = normalize_list(&target.extensions, true);
             target.keywords = normalize_list(&target.keywords, false);
-            target.mime_types = normalize_list(&target.mime_types, false).into_iter().map(|m| m.to_ascii_lowercase()).collect();
+            target.mime_types = normalize_list(&target.mime_types, false)
+                .into_iter()
+                .map(|m| m.to_ascii_lowercase())
+                .collect();
             if target.min_size_mb < 0.0 || !target.min_size_mb.is_finite() {
                 target.min_size_mb = 0.0;
             }
@@ -462,13 +530,41 @@ mod tests {
     fn configuration_par_defaut_complete() {
         let s = Settings::default_for(PathBuf::from("C:/Users/Teo/Downloads"));
         let names: Vec<&str> = s.targets.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, vec!["Documents", "Images", "Vidéos", "Audio", "Archives", "Programmes", "Divers"]);
+        assert_eq!(
+            names,
+            vec![
+                "Documents",
+                "Images",
+                "Vidéos",
+                "Audio",
+                "Archives",
+                "Programmes",
+                "Divers"
+            ]
+        );
         assert!(s.simulation_default);
         assert!(s.confirm_before_move);
+        assert!(!s.launch_at_startup);
         assert!(!s.ai.enabled);
         assert_eq!(s.ai.endpoint, "http://localhost:11434");
         assert!(s.targets[0].subfolders);
-        assert_eq!(s.targets[0].path, PathBuf::from("C:/Users/Teo/Downloads/ColdSort/Documents"));
+        assert_eq!(
+            s.targets[0].path,
+            PathBuf::from("C:/Users/Teo/Downloads/ColdSort/Documents")
+        );
+    }
+
+    #[test]
+    fn ancienne_configuration_sans_autostart() {
+        let text = toml::to_string_pretty(&Settings::default_for(PathBuf::from(
+            "C:/Users/Teo/Downloads",
+        )))
+        .unwrap();
+        let text = text.replace("\nlaunch_at_startup = false", "");
+        let s: Settings =
+            toml::from_str(&text).expect("une configuration antérieure doit rester valide");
+        assert!(!s.launch_at_startup);
+        assert_eq!(s.targets.len(), 7);
     }
 
     #[test]
@@ -478,7 +574,12 @@ mod tests {
         assert!(t.has_explicit_criteria());
         let hay = normalize_text("facture edf electricite janvier");
         assert!(t.matches_conditions("pdf", "application/pdf", 0.2, &hay));
-        assert!(!t.matches_conditions("pdf", "application/pdf", 0.2, &normalize_text("contrat de bail")));
+        assert!(!t.matches_conditions(
+            "pdf",
+            "application/pdf",
+            0.2,
+            &normalize_text("contrat de bail")
+        ));
         assert!(!t.accepts(FileKind::Image));
         assert!(t.accepts(FileKind::Document));
     }
@@ -493,6 +594,19 @@ mod tests {
         assert!(!t.matches_conditions("jpg", "image/jpeg", 0.5, ""));
         assert!(!t.matches_conditions("jpg", "image/jpeg", 11.0, ""));
         assert!(!t.matches_conditions("jpg", "application/pdf", 2.0, ""));
+    }
+
+    #[test]
+    fn motifs_wildcards_et_mime() {
+        let mut t = TargetFolder::new("Factures*", PathBuf::from("X"), FolderKind::Documents);
+        t.extensions = vec!["pdf".into()];
+        t.keywords = vec!["facture_*".into()];
+        assert!(t.matches_conditions("pdf", "application/pdf", 1.0, "facture_2026 edf"));
+        assert!(!t.matches_conditions("pdf", "application/pdf", 1.0, "facture"));
+        let mut images = TargetFolder::new("Images", PathBuf::from("X"), FolderKind::Images);
+        images.mime_types = vec!["image/*".into()];
+        assert!(images.mime_matches("image/png"));
+        assert!(!images.mime_matches("application/pdf"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
-use super::*;
 use super::launch::*;
+use super::*;
 
 impl ColdSortApp {
     // ------------------------------------------------------------------ historique
@@ -20,6 +20,7 @@ impl ColdSortApp {
 
     pub(super) fn render_history_content(&mut self, ui: &mut Ui) {
         let mut export_clicked = false;
+        let mut export_json_clicked = false;
         let mut batch_undo_clicked = false;
         let mut clear_selection_clicked = false;
 
@@ -28,12 +29,16 @@ impl ColdSortApp {
             ui.vertical(|ui| {
                 ui::label(ui, "historique", 26.0, ui::TEXT);
                 ui.add_space(1.0);
-                ui::label(ui, "journal des décisions · chaque déplacement est réversible", 11.5, ui::MUTED);
+                ui::label(ui, "journal des décisions · double-clic pour ouvrir · chaque déplacement est réversible", 11.5, ui::MUTED);
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui::button(ui, "exporter csv", BtnKind::Secondary, 34.0).clicked() {
-                    export_clicked = true;
-                }
+if ui::button(ui, "exporter csv", BtnKind::Secondary, 34.0).clicked() {
+                        export_clicked = true;
+                    }
+                    ui.add_space(6.0);
+                    if ui::button(ui, "json", BtnKind::Secondary, 34.0).clicked() {
+                        export_json_clicked = true;
+                    }
             });
         });
         ui.add_space(12.0);
@@ -48,7 +53,8 @@ impl ColdSortApp {
             .filter(|e| e.is_undoable() && self.selected.contains(&e.id))
             .map(|e| e.id)
             .collect();
-        let filtered_count = filter_entries(&self.entries, &filter_text, filter_method, filter_status).len();
+        let filtered_count =
+            filter_entries(&self.entries, &filter_text, filter_method, filter_status).len();
         let total_count = self.entries.len();
         let undo_running = self.undo_running;
 
@@ -61,7 +67,12 @@ impl ColdSortApp {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui::text_input(ui, &mut filter_text, "rechercher un fichier, une destination…", 300.0);
+                    ui::text_input(
+                        ui,
+                        &mut filter_text,
+                        "rechercher un fichier, une destination…",
+                        300.0,
+                    );
                     ui.add_space(2.0);
                     ui::vsep(ui, 22.0);
                     ui.add_space(2.0);
@@ -79,20 +90,30 @@ impl ColdSortApp {
                     ComboBox::from_id_salt("status_filter")
                         .width(148.0)
                         .selected_text(ui::mono(
-                            filter_status.map(|s| s.label_fr()).unwrap_or("tous les statuts"),
+                            filter_status
+                                .map(|s| s.label_fr())
+                                .unwrap_or("tous les statuts"),
                             11.0,
                             ui::TEXT_SOFT,
                         ))
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut filter_status, None, "tous les statuts");
-                            for s in [Status::Moved, Status::Simulated, Status::Duplicate, Status::Ignored, Status::Error, Status::Undone] {
+                            for s in [
+                                Status::Moved,
+                                Status::Simulated,
+                                Status::Duplicate,
+                                Status::Ignored,
+                                Status::Error,
+                                Status::Undone,
+                            ] {
                                 ui.selectable_value(&mut filter_status, Some(s), s.label_fr());
                             }
                         });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if !selected_undoable.is_empty() {
                             ui.add_enabled_ui(!undo_running, |ui| {
-                                let label = format!("annuler la sélection ({})", selected_undoable.len());
+                                let label =
+                                    format!("annuler la sélection ({})", selected_undoable.len());
                                 if ui::button(ui, &label, BtnKind::Danger, 28.0).clicked() {
                                     batch_undo_clicked = true;
                                 }
@@ -101,7 +122,12 @@ impl ColdSortApp {
                                 clear_selection_clicked = true;
                             }
                         }
-                        ui::label(ui, &format!("{filtered_count} / {total_count} décisions"), 10.5, ui::MUTED);
+                        ui::label(
+                            ui,
+                            &format!("{filtered_count} / {total_count} décisions"),
+                            10.5,
+                            ui::MUTED,
+                        );
                     });
                 });
             });
@@ -226,7 +252,7 @@ impl ColdSortApp {
                                 } else if hovered {
                                     ui.painter().rect_filled(row_rect, 0.0, ui::ROW_HOVER);
                                 }
-                                ui.allocate_ui_with_layout(vec2(inner_w, 44.0), Layout::left_to_right(Align::Center), |ui| {
+                                let row_response = ui.allocate_ui_with_layout(vec2(inner_w, 44.0), Layout::left_to_right(Align::Center), |ui| {
                                     ui.spacing_mut().item_spacing.x = gap;
                                     cell(ui, cb_w, |ui| {
                                         let state = if is_selected { CheckState::Checked } else { CheckState::Unchecked };
@@ -284,6 +310,9 @@ impl ColdSortApp {
                                         }
                                     });
                                 });
+                                if row_response.response.double_clicked() {
+                                    self.open_history_entry(e);
+                                }
                                 let sep_y = row_rect.bottom() - 0.5;
                                 ui.painter().line_segment(
                                     [pos2(row_rect.left(), sep_y), pos2(row_rect.right(), sep_y)],
@@ -300,8 +329,13 @@ impl ColdSortApp {
             }
         }
         if select_all_clicked {
-            let undoable_visible: Vec<i64> = filtered.iter().filter(|e| e.is_undoable()).map(|e| e.id).collect();
-            let all_selected = !undoable_visible.is_empty() && undoable_visible.iter().all(|id| self.selected.contains(id));
+            let undoable_visible: Vec<i64> = filtered
+                .iter()
+                .filter(|e| e.is_undoable())
+                .map(|e| e.id)
+                .collect();
+            let all_selected = !undoable_visible.is_empty()
+                && undoable_visible.iter().all(|id| self.selected.contains(id));
             if all_selected {
                 for id in undoable_visible {
                     self.selected.remove(&id);
@@ -323,6 +357,9 @@ impl ColdSortApp {
         }
         if export_clicked {
             self.export_history();
+        }
+        if export_json_clicked {
+            self.export_history_json();
         }
     }
 }

@@ -5,23 +5,49 @@ use super::*;
 fn explicit_criteria_text(t: &TargetFolder) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !t.extensions.is_empty() {
-        let shown: Vec<String> = t.extensions.iter().take(4).map(|e| format!(".{e}")).collect();
+        let shown: Vec<String> = t
+            .extensions
+            .iter()
+            .take(4)
+            .map(|e| format!(".{e}"))
+            .collect();
         if t.extensions.len() > 4 {
-            parts.push(format!("extensions {} (+{})", shown.join(", "), t.extensions.len() - 4));
+            parts.push(format!(
+                "extensions {} (+{})",
+                shown.join(", "),
+                t.extensions.len() - 4
+            ));
         } else {
             parts.push(format!("extensions {}", shown.join(", ")));
         }
     }
     if !t.keywords.is_empty() {
-        let shown: Vec<String> = t.keywords.iter().take(4).map(|k| format!("« {k} »")).collect();
+        let shown: Vec<String> = t
+            .keywords
+            .iter()
+            .take(4)
+            .map(|k| format!("« {k} »"))
+            .collect();
         if t.keywords.len() > 4 {
-            parts.push(format!("mots-clés {} (+{})", shown.join(", "), t.keywords.len() - 4));
+            parts.push(format!(
+                "mots-clés {} (+{})",
+                shown.join(", "),
+                t.keywords.len() - 4
+            ));
         } else {
             parts.push(format!("mots-clés {}", shown.join(", ")));
         }
     }
     if !t.mime_types.is_empty() {
-        parts.push(format!("types MIME {}", t.mime_types.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
+        parts.push(format!(
+            "types MIME {}",
+            t.mime_types
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     if t.min_size_mb > 0.0 {
         parts.push(format!("taille ≥ {} Mo", fmt_mb(t.min_size_mb)));
@@ -44,7 +70,9 @@ fn count_other_image_targets(settings: &Settings) -> usize {
     settings
         .targets
         .iter()
-        .filter(|t| t.enabled && t.kind == FolderKind::Images && !t.name.eq_ignore_ascii_case("Images"))
+        .filter(|t| {
+            t.enabled && t.kind == FolderKind::Images && !t.name.eq_ignore_ascii_case("Images")
+        })
         .count()
 }
 
@@ -61,14 +89,14 @@ pub(super) fn plan_choice(
     let ext = detected.extension.as_str();
     let kind = detected.kind;
     let size_mb = size_bytes as f64 / (1024.0 * 1024.0);
-    let haystack = normalize_text(&format!("{file_name} {}", text.unwrap_or("")));
+    let raw_haystack = format!("{file_name} {}", text.unwrap_or(""));
     let type_label = detected.type_label();
 
     // 4) Règles explicites (mots-clés, MIME, taille) : toujours prioritaires, dans l'ordre de la liste.
     if let Some(target) = settings.targets.iter().find(|t| {
         t.has_explicit_criteria()
             && t.accepts(kind)
-            && t.matches_conditions(ext, &detected.mime, size_mb, &haystack)
+            && t.matches_conditions(ext, &detected.mime, size_mb, &raw_haystack)
     }) {
         let mut dest = target.path.clone();
         let mut sub_note = String::new();
@@ -102,7 +130,10 @@ pub(super) fn plan_choice(
     });
     let generic_by_kind = if generic_match.is_none() {
         settings.targets.iter().find(|t| {
-            t.enabled && t.kind != FolderKind::Divers && !t.has_explicit_criteria() && t.accepts(kind)
+            t.enabled
+                && t.kind != FolderKind::Divers
+                && !t.has_explicit_criteria()
+                && t.accepts(kind)
         })
     } else {
         None
@@ -123,7 +154,9 @@ pub(super) fn plan_choice(
             let categories: Vec<&TargetFolder> = settings
                 .ai_candidates(kind)
                 .into_iter()
-                .filter(|t| t.kind != FolderKind::Divers || settings.fallback_mode == FallbackMode::Divers)
+                .filter(|t| {
+                    t.kind != FolderKind::Divers || settings.fallback_mode == FallbackMode::Divers
+                })
                 .collect();
             if !categories.is_empty() {
                 let req = AiClassifyRequest {
@@ -145,11 +178,12 @@ pub(super) fn plan_choice(
                 match client.classify(&req) {
                     Ok(decision) => {
                         let wanted = normalize_text(&decision.category);
-                        if let Some(target) = categories
-                            .iter()
-                            .find(|t| normalize_text(&t.name) == wanted || t.name.eq_ignore_ascii_case(decision.category.trim()))
-                        {
-                            let conf = (decision.confidence * 100.0).round().clamp(0.0, 100.0) as i32;
+                        if let Some(target) = categories.iter().find(|t| {
+                            normalize_text(&t.name) == wanted
+                                || t.name.eq_ignore_ascii_case(decision.category.trim())
+                        }) {
+                            let conf =
+                                (decision.confidence * 100.0).round().clamp(0.0, 100.0) as i32;
                             let mut explanation = format!(
                                 "IA locale « {} » : catégorie « {} » (confiance {} %)",
                                 client.model(),
@@ -172,7 +206,10 @@ pub(super) fn plan_choice(
                         ));
                     }
                     Err(e) => {
-                        ai_failure = Some(format!("IA indisponible ({})", crate::model::truncate_chars(&e, 110)));
+                        ai_failure = Some(format!(
+                            "IA indisponible ({})",
+                            crate::model::truncate_chars(&e, 110)
+                        ));
                     }
                 }
             }
@@ -192,9 +229,15 @@ pub(super) fn plan_choice(
 
         if matched_by_ext {
             if ext.is_empty() {
-                explanation.push_str(&format!("sans extension, dossier « {} » accepte ce type", target.name));
+                explanation.push_str(&format!(
+                    "sans extension, dossier « {} » accepte ce type",
+                    target.name
+                ));
             } else {
-                explanation.push_str(&format!("extension .{ext} correspondant au dossier « {} »", target.name));
+                explanation.push_str(&format!(
+                    "extension .{ext} correspondant au dossier « {} »",
+                    target.name
+                ));
             }
         } else {
             explanation.push_str(&format!(
@@ -209,19 +252,30 @@ pub(super) fn plan_choice(
         if target.subfolders && target.kind == FolderKind::Documents {
             if let Some(folder) = theme.folder {
                 dest.push(folder);
-                explanation.push_str(&format!(" · sous-dossier « {folder} » : {}", theme.explanation()));
+                explanation.push_str(&format!(
+                    " · sous-dossier « {folder} » : {}",
+                    theme.explanation()
+                ));
             } else if theme.ambiguous && settings.fallback_mode == FallbackMode::Unsorted {
                 // Aucun thème fiable et repli configuré vers le dossier non trié.
                 let base = format!(
                     "{prefix}type réel {type_label} · document sans thème fiable ({})",
-                    if theme.reasons.is_empty() { "aucun mot-clé reconnu".to_string() } else { theme.reasons.join(", ") }
+                    if theme.reasons.is_empty() {
+                        "aucun mot-clé reconnu".to_string()
+                    } else {
+                        theme.reasons.join(", ")
+                    }
                 );
                 return fallback_choice(settings, &base);
             } else {
                 dest.push("Divers");
                 explanation.push_str(&format!(
                     " · thème non identifié ({}) → sous-dossier « Divers »",
-                    if theme.reasons.is_empty() { "aucun mot-clé reconnu".to_string() } else { theme.reasons.join(", ") }
+                    if theme.reasons.is_empty() {
+                        "aucun mot-clé reconnu".to_string()
+                    } else {
+                        theme.reasons.join(", ")
+                    }
                 ));
             }
         }

@@ -158,16 +158,27 @@ fn read_zip_entry(path: &Path, entry: &str) -> Option<Vec<u8>> {
 fn read_text_file(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut bytes = Vec::new();
-    file.by_ref().take(512 * 1024).read_to_end(&mut bytes).ok()?;
+    file.by_ref()
+        .take(512 * 1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
     if bytes.starts_with(&[0xFF, 0xFE]) {
-        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
         return Some(String::from_utf16_lossy(&units));
     }
     if bytes.starts_with(&[0xFE, 0xFF]) {
-        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
         return Some(String::from_utf16_lossy(&units));
     }
-    let s = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string();
+    let s = String::from_utf8_lossy(&bytes)
+        .trim_start_matches('\u{feff}')
+        .to_string();
     Some(s)
 }
 
@@ -214,7 +225,19 @@ pub fn xml_to_text(xml: &str) -> String {
 fn is_block_tag(name: &[u8]) -> bool {
     matches!(
         name,
-        b"p" | b"h" | b"h1" | b"h2" | b"h3" | b"h4" | b"h5" | b"h6" | b"tr" | b"li" | b"div" | b"table" | b"section" | b"title"
+        b"p" | b"h"
+            | b"h1"
+            | b"h2"
+            | b"h3"
+            | b"h4"
+            | b"h5"
+            | b"h6"
+            | b"tr"
+            | b"li"
+            | b"div"
+            | b"table"
+            | b"section"
+            | b"title"
     )
 }
 
@@ -237,7 +260,21 @@ pub fn strip_markup(input: &str) -> String {
                 }
                 let tag_l = tag.trim_start_matches('/').trim().to_ascii_lowercase();
                 let tag_name = tag_l.split_whitespace().next().unwrap_or("");
-                if matches!(tag_name, "p" | "div" | "br" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "title" | "section") {
+                if matches!(
+                    tag_name,
+                    "p" | "div"
+                        | "br"
+                        | "li"
+                        | "tr"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "title"
+                        | "section"
+                ) {
                     out.push('\n');
                 } else if tag_name == "script" || tag_name == "style" {
                     // Ignorer le contenu de script/style.
@@ -272,9 +309,13 @@ pub fn strip_markup(input: &str) -> String {
                     "apos" | "#39" => Some('\''),
                     "nbsp" => Some(' '),
                     _ if entity.starts_with("#x") || entity.starts_with("#X") => {
-                        u32::from_str_radix(&entity[2..], 16).ok().and_then(char::from_u32)
+                        u32::from_str_radix(&entity[2..], 16)
+                            .ok()
+                            .and_then(char::from_u32)
                     }
-                    _ if entity.starts_with('#') => entity[1..].parse::<u32>().ok().and_then(char::from_u32),
+                    _ if entity.starts_with('#') => {
+                        entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+                    }
                     _ => None,
                 };
                 if let Some(c) = decoded {
@@ -387,7 +428,11 @@ pub fn strip_rtf(input: &str) -> String {
 /// Nettoie un texte : espaces insécables, lignes vides, espaces multiples.
 pub fn clean_text(input: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
-    for raw_line in input.replace('\u{a0}', " ").replace('\u{202f}', " ").lines() {
+    for raw_line in input
+        .replace('\u{a0}', " ")
+        .replace('\u{202f}', " ")
+        .lines()
+    {
         let mut line = String::new();
         let mut last_space = false;
         for ch in raw_line.chars() {
@@ -421,12 +466,13 @@ fn truncate_chars(s: &str, max: usize) -> String {
 
 /// Construit une archive ZIP en mémoire (utilisé par les tests et les fixtures).
 pub fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    use zip::write::SimpleFileOptions;
     use std::io::Write;
+    use zip::write::SimpleFileOptions;
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut writer = zip::ZipWriter::new(&mut cursor);
-        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         for (name, data) in entries {
             if writer.start_file(*name, options).is_ok() {
                 let _ = writer.write_all(data);
@@ -460,7 +506,10 @@ mod tests {
     }
 
     fn minimal_pdf(text: &str) -> Vec<u8> {
-        let escaped = text.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)");
+        let escaped = text
+            .replace('\\', "\\\\")
+            .replace('(', "\\(")
+            .replace(')', "\\)");
         let content = format!("BT /F1 18 Tf 72 720 Td ({escaped}) Tj ET");
         let objects = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -476,7 +525,9 @@ mod tests {
             pdf.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, obj).as_bytes());
         }
         let xref = pdf.len();
-        pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+        pdf.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+        );
         for off in offsets {
             pdf.extend_from_slice(format!("{:010} 00000 n \n", off).as_bytes());
         }
@@ -493,11 +544,17 @@ mod tests {
 
     #[test]
     fn extraction_pdf_facture() {
-        let path = temp_file("facture_edf.pdf", &minimal_pdf("Facture EDF electricite janvier 2026 montant 128,40 EUR"));
+        let path = temp_file(
+            "facture_edf.pdf",
+            &minimal_pdf("Facture EDF electricite janvier 2026 montant 128,40 EUR"),
+        );
         let detected = detect_path(&path).unwrap();
         assert_eq!(detected.format, "pdf");
         let text = extract_text(&path, &detected, 2000).expect("texte PDF");
-        assert!(text.to_lowercase().contains("facture"), "texte extrait : {text}");
+        assert!(
+            text.to_lowercase().contains("facture"),
+            "texte extrait : {text}"
+        );
         assert!(text.to_lowercase().contains("edf"));
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
@@ -510,7 +567,10 @@ mod tests {
 <w:p><w:r><w:t>Contrat de location</w:t></w:r></w:p>
 <w:p><w:r><w:t>Entre les soussignés, bail du logement.</w:t></w:r></w:p>
 </w:body></w:document>"#;
-        let bytes = build_zip(&[("[Content_Types].xml", b"<Types/>"), ("word/document.xml", xml.as_bytes())]);
+        let bytes = build_zip(&[
+            ("[Content_Types].xml", b"<Types/>"),
+            ("word/document.xml", xml.as_bytes()),
+        ]);
         let path = temp_file("contrat.docx", &bytes);
         let detected = detect_path(&path).unwrap();
         assert_eq!(detected.format, "docx");
@@ -541,12 +601,18 @@ mod tests {
 
     #[test]
     fn extraction_texte_rtf_et_html() {
-        let txt = temp_file("notes.txt", "Notes de cours : algorithmique et complexité".as_bytes());
+        let txt = temp_file(
+            "notes.txt",
+            "Notes de cours : algorithmique et complexité".as_bytes(),
+        );
         let d = detect_path(&txt).unwrap();
         let text = extract_text(&txt, &d, 2000).unwrap();
         assert!(text.contains("algorithmique"));
 
-        let rtf = temp_file("lettre.rtf", br"{\rtf1\ansi{\fonttbl\f0 Arial;}\f0\fs24 Madame, Monsieur,\par Cordialement.}");
+        let rtf = temp_file(
+            "lettre.rtf",
+            br"{\rtf1\ansi{\fonttbl\f0 Arial;}\f0\fs24 Madame, Monsieur,\par Cordialement.}",
+        );
         let d = detect_path(&rtf).unwrap();
         assert_eq!(d.format, "rtf");
         let text = extract_text(&rtf, &d, 2000).unwrap();
@@ -569,7 +635,10 @@ mod tests {
     #[test]
     fn extraction_ppt_et_xlsx_sans_panique() {
         let slide = r#"<p:sld xmlns:p="urn:p" xmlns:a="urn:a"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Cours de physique quantique</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
-        let bytes = build_zip(&[("ppt/presentation.xml", b"<p/>"), ("ppt/slides/slide1.xml", slide.as_bytes())]);
+        let bytes = build_zip(&[
+            ("ppt/presentation.xml", b"<p/>"),
+            ("ppt/slides/slide1.xml", slide.as_bytes()),
+        ]);
         let path = temp_file("cours.pptx", &bytes);
         let d = detect_path(&path).unwrap();
         assert_eq!(d.format, "pptx");
@@ -578,10 +647,21 @@ mod tests {
         let _ = fs::remove_dir_all(path.parent().unwrap());
 
         // Un fichier xlsx corrompu ne doit jamais faire planter l'extraction.
-        let bad = temp_file("corrompu.xlsx", &build_zip(&[("xl/workbook.xml", b"<not-valid")]));
+        let bad = temp_file(
+            "corrompu.xlsx",
+            &build_zip(&[("xl/workbook.xml", b"<not-valid")]),
+        );
         let d = detect_bytes(b"PK\x03\x04", "xlsx");
         assert_eq!(d.kind, FileKind::Archive);
-        let _ = extract_text(&bad, &DetectedFile { kind: FileKind::Document, format: "xlsx".into(), ..d }, 100);
+        let _ = extract_text(
+            &bad,
+            &DetectedFile {
+                kind: FileKind::Document,
+                format: "xlsx".into(),
+                ..d
+            },
+            100,
+        );
         let _ = fs::remove_dir_all(bad.parent().unwrap());
     }
 }

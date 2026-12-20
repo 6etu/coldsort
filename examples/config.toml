@@ -7,6 +7,7 @@ create_missing_targets = true
 simulation_default = true
 confirm_before_move = true
 continuous_watch = true
+launch_at_startup = false              # lancer ColdSort à chaque ouverture de session
 rename_conflicts = true
 detect_duplicates = true
 

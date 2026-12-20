@@ -45,22 +45,26 @@ Les trois images ci-dessous sont de **vraies captures** de l'application en cour
 - compteurs : fichiers analysés, déplacés, en attente, erreurs, espace libéré ;
 - état du tri : actif, en pause ou simulation, avec bascules rapides simulation / surveillance auto et bouton pause ;
 - derniers fichiers traités avec destination, méthode et statut ;
-- répartition par dossier cible et activité du moteur en cours ;
-- bouton **« Analyser maintenant »** (simulation, aucun déplacement) et **« Trier maintenant »** (déplacement réel, avec confirmation selon les options).
+- répartition par dossier cible, activité des 7 derniers jours et état du moteur en cours ;
+- bouton **« Analyser maintenant »** (simulation, aucun déplacement) et **« Trier maintenant »** (déplacement réel, avec confirmation selon les options) ;
+- après une simulation, un **aperçu du plan** liste chaque fichier proposé avec sa destination et son explication ; on coche ce qu'on veut et n'exécute que la sélection ;
+- surveillance continue par événements (notify) avec repli polling, stabilité des fichiers et nouveaux essais des fichiers verrouillés.
 
 ### configuration
 - dossier surveillé (par défaut le dossier Téléchargements de Windows) avec sélecteur de dossier intégré ;
 - dossiers cibles : nom, chemin, famille de contenu, extensions, mots-clés, types MIME, taille min/max (Mo), sous-dossiers de contenu, activation, ordre de priorité ;
-- options : simulation par défaut, confirmation avant déplacement, surveillance continue ou tri à la demande, renommage des conflits, détection des doublons, création automatique des dossiers manquants ;
+- options : simulation par défaut, confirmation avant déplacement, surveillance continue ou tri à la demande, renommage des conflits, détection des doublons (identiques et visuelles), création automatique des dossiers manquants, démarrage automatique à l'ouverture de session ;
+- motifs de règles avec `*` et `?` (extensions, mots-clés, MIME) ;
 - repli configurable : dossier `Divers` ou dossier « non trié » séparé ;
 - section **IA locale · ollama** : activation, adresse locale, modèle, test de connexion ;
-- **sauvegarde automatique** dans `config.toml` (indicateur « enregistré »).
+- **sauvegarde automatique** dans `config.toml` (indicateur « enregistré ») et **export/import** de configuration dans le répertoire de données.
 
 ### historique
 - tableau filtrable : recherche libre, filtre par méthode (règle / analyse / ia) et par statut ;
 - colonnes : date, fichier et explication, dossier source, dossier destination, méthode, statut, action ;
-- bouton **« annuler »** par ligne et **« annuler la sélection »** en lot pour remettre les fichiers à leur emplacement d'origine ;
-- **export CSV** (séparateur virgule, BOM UTF-8 pour Excel) dans le répertoire de données.
+- bouton **« annuler »** par ligne et **« annuler la sélection »** en lot pour remettre les fichiers à leur emplacement d'origine (y compris entre disques, avec copie puis suppression de la source) ;
+- **double-clic** sur une ligne pour ouvrir le fichier (ou son dossier) ;
+- **export CSV** et **export JSON** (séparateur virgule, BOM UTF-8 pour Excel) dans le répertoire de données.
 
 ## Installation
 
@@ -91,6 +95,13 @@ cargo build --release
 
 Le binaire est produit dans `target\release\coldsort.exe`. Copiez-le où vous voulez : il est autonome. Le fichier `Cargo.lock` est versionné : les versions des dépendances sont figées pour des compilations reproductibles. Au premier lancement, la configuration par défaut est créée automatiquement.
 
+## Raccourcis
+
+- `Ctrl+Entrée` : trier (confirmation selon les options) ;
+- `Ctrl+Maj+Entrée` : analyser en simulation ;
+- `Ctrl+1` / `Ctrl+2` / `Ctrl+3` : tableau de bord / configuration / historique ;
+- `Échap` : fermer l'aperçu du plan.
+
 ## Premier lancement
 
 Au démarrage, ColdSort :
@@ -109,6 +120,8 @@ Les fichiers créés dans `%APPDATA%\ColdSort\` :
 | `decisions.log` | journal texte horodaté de chaque décision et de son explication |
 | `config.toml.bak` | sauvegarde de secours si la configuration existante est illisible |
 | `coldsort_historique_AAAAMMJJ_HHMMSS.csv` | exports CSV de l'historique |
+| `coldsort_historique_AAAAMMJJ_HHMMSS.json` | exports JSON de l'historique |
+| `config_AAAAMMJJ_HHMMSS.toml` | exports de configuration |
 
 Sous Linux/macOS, le répertoire de données est `~/.config/ColdSort/`.
 
@@ -122,6 +135,7 @@ create_missing_targets = true
 simulation_default = true
 confirm_before_move = true
 continuous_watch = true
+launch_at_startup = false              # démarrage automatique à l'ouverture de session
 rename_conflicts = true
 detect_duplicates = true
 fallback_mode = "divers"            # "divers" ou "unsorted"
@@ -147,6 +161,8 @@ max_size_mb = 0.0
 subfolders = true                   # sous-dossiers de contenu (Factures, CV, Cours…)
 enabled = true
 ```
+
+Le réglage « démarrage automatique » écrit une entrée dans le `Run` de l'utilisateur courant sous Windows (`HKCU\...\Run`), ou dans `~/.config/autostart` sous Linux. Aucun droit d'administrateur n'est nécessaire ; si le binaire est déplacé ou remplacé, le bouton « mettre à jour le chemin » réécrit l'entrée.
 
 ### Dossiers cibles par défaut
 
