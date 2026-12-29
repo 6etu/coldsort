@@ -205,7 +205,10 @@ fn lock_state(path: &Path) -> LockState {
                 .open(api_path(path))
             {
                 Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::PermissionDenied
+                        || e.kind() == std::io::ErrorKind::FileLocked =>
+                {
                     return LockState::Locked
                 }
                 Err(_) => {}
