@@ -1,0 +1,24 @@
+# CI du lot — exige fmt + build + test verts (ferme la porte BLOCKED-ENV local).
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ci:
+    name: fmt + build + test (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format check
+        run: cargo fmt --check
+      - name: Build release
+        run: cargo build --release
+      - name: Tests bibliothèque
+        run: cargo test --lib

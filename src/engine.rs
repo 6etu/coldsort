@@ -8,7 +8,6 @@ use crate::history::{History, HistoryEntry, NewEntry};
 use crate::model::{
     format_bytes_fr, keyword_in_text, normalize_text, now_local_string, FileKind, Method, Status,
 };
-use crate::ollama::{make_thumbnail_base64, AiClassifyRequest, OllamaClient};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -45,6 +44,9 @@ pub struct JobSummary {
     pub duplicates: usize,
     pub ignored: usize,
     pub errors: usize,
+    /// Vrai quand la passe s'est arrêtée en cours de route (arrêt coopératif) :
+    /// les fichiers restants sont décomptés, jamais journalisés ni touchés.
+    pub stopped: bool,
     pub bytes_freed: u64,
     pub pending_after: usize,
     pub fatal: Option<String>,
@@ -67,11 +69,14 @@ pub enum JobEvent {
     UndoFinished {
         restored: usize,
         failed: usize,
+        /// Échec par fichier : (nom du fichier, raison en français).
+        failures: Vec<(String, String)>,
         message: String,
     },
     Pending(usize),
     Notice(String),
-    AiProbed(Result<crate::ollama::AiProbe, String>),
+    /// Plan gelé issu d'une simulation, conservé par l'aperçu.
+    PlanReady(plan::FrozenPlan),
 }
 
 /// Contexte d'exécution synchrone (utilisé par les tests et les threads de travail).
@@ -79,7 +84,6 @@ pub struct EngineCtx<'a> {
     pub settings: &'a Settings,
     pub history: &'a History,
     pub log_path: &'a Path,
-    pub ai: Option<&'a OllamaClient>,
 }
 
 #[derive(Debug)]
@@ -93,6 +97,13 @@ enum FileOutcome {
 struct PlanChoice {
     dest_dir: PathBuf,
     method: Method,
+    /// Raison lisible en français du choix de destination.
+    raison_fr: String,
+    /// Preuves ayant mené à ce choix (segments du texte journalisé historique).
+    preuves: Vec<String>,
+    /// Vrai quand la destination est un repli ou un signalement incertain.
+    a_verifier: bool,
+    /// Texte journalisé historique, composé par `compose_choice_explanation`.
     explanation: String,
 }
 
@@ -450,7 +461,16 @@ fn record(ctx: &EngineCtx<'_>, new_entry: NewEntry) -> HistoryEntry {
 }
 
 /// Exécute une passe complète sur les fichiers du dossier surveillé.
-pub fn run_job(ctx: &EngineCtx<'_>, mode: JobMode, emit: &mut dyn FnMut(JobEvent)) -> JobSummary {
+/// En simulation, délègue à la construction du plan gelé (journalisation inchangée).
+pub fn run_job(
+    ctx: &EngineCtx<'_>,
+    mode: JobMode,
+    stop: &plan::StopToken,
+    emit: &mut dyn FnMut(JobEvent),
+) -> JobSummary {
+    if mode == JobMode::Simulate {
+        return plan::run_simulation_pass(ctx, emit);
+    }
     let mut summary = JobSummary {
         mode: Some(mode),
         ..JobSummary::default()
@@ -479,6 +499,13 @@ pub fn run_job(ctx: &EngineCtx<'_>, mode: JobMode, emit: &mut dyn FnMut(JobEvent
     let mut seen_hashes: HashMap<String, String> = HashMap::new();
     let total = candidates.len();
     for (i, path) in candidates.iter().enumerate() {
+        // Arrêt coopératif entre fichiers : les restants sont décomptés ignorés,
+        // sans entrée d'historique ni décision, et ne sont jamais touchés.
+        if stop.load(Ordering::Relaxed) {
+            summary.ignored += total - i;
+            summary.stopped = true;
+            break;
+        }
         let current = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -488,7 +515,7 @@ pub fn run_job(ctx: &EngineCtx<'_>, mode: JobMode, emit: &mut dyn FnMut(JobEvent
             total,
             current: current.clone(),
         });
-        match process_file(ctx, path, mode, &mut seen_hashes) {
+        match process_file(ctx, path, mode, &mut seen_hashes, None) {
             FileOutcome::Decided(entry) => {
                 count_entry(&mut summary, &entry);
                 emit(JobEvent::Decision(entry));
@@ -516,55 +543,348 @@ pub fn run_job(ctx: &EngineCtx<'_>, mode: JobMode, emit: &mut dyn FnMut(JobEvent
     summary
 }
 
-/// Exécute la sélection d'un plan de simulation : chaque fichier est re-plané puis déplacé.
-/// Les fichiers disparus ou modifiés sont re-traités en toute sécurité ; aucun écrasement.
-pub fn run_paths(
+/// Exécute une sélection d'un plan gelé, sans re-planification ni renommage inventé.
+///
+/// Gardes non négociables, dans cet ordre : dossier surveillé identique, présence du
+/// fichier, empreinte taille+mtime (et hash si présent au plan), verrou, destination
+/// exacte toujours libre, aucun doublon apparu dans le dossier destination, dossier
+/// cible présent ou créable. Tout refus laisse le fichier en place et continue avec
+/// le suivant ; aucune suppression, aucun écrasement. Un échec d'écriture du journal
+/// ou de l'historique après un déplacement réussi est signalé dans `errors` sans
+/// annuler le déplacement.
+pub fn execute_plan(
     ctx: &EngineCtx<'_>,
-    paths: &[PathBuf],
+    plan: &plan::FrozenPlan,
+    selected: &[PathBuf],
+    stop: &plan::StopToken,
     emit: &mut dyn FnMut(JobEvent),
-) -> JobSummary {
-    let mut summary = JobSummary {
-        mode: Some(JobMode::Sort),
-        ..JobSummary::default()
-    };
-    summary.total = paths.len();
-    emit(JobEvent::JobStarted {
-        mode: JobMode::Sort,
-        total: paths.len(),
-    });
-    let mut seen_hashes: HashMap<String, String> = HashMap::new();
-    for (i, path) in paths.iter().enumerate() {
-        let current = path
+) -> plan::ExecutionReport {
+    let mut report = plan::ExecutionReport::default();
+    if !same_path(&plan.watched_folder, &ctx.settings.watched_folder) {
+        report.fatal =
+            Some("plan construit pour un autre dossier surveillé — ré-analyser".to_string());
+        return report;
+    }
+    let is_selected = |source: &Path| selected.iter().any(|s| same_path(s, source));
+
+    let total_selected = plan.moves.iter().filter(|m| is_selected(&m.source)).count();
+    for (processed, mv) in plan
+        .moves
+        .iter()
+        .filter(|m| is_selected(&m.source))
+        .enumerate()
+    {
+        let file_name = mv
+            .source
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "fichier".to_string());
+        // Progression des fichiers cochés, 0-based : le fichier `processed` va
+        // être traité (déplacé, ignoré, en erreur ou sauté pour arrêt).
+        emit(JobEvent::Progress {
+            done: processed,
+            total: total_selected,
+            current: file_name.clone(),
+        });
+        if stop.load(Ordering::Relaxed) {
+            report.stopped = true;
+            report.not_processed.push(mv.source.clone());
+            continue;
+        }
+        let source_dir_s = mv
+            .source
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+
+        // 1) Présence.
+        let meta = match fs::symlink_metadata(api_path(&mv.source)) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                report.ignored.push(plan::UnprocessedFile {
+                    source: mv.source.clone(),
+                    reason: "fichier disparu depuis l'analyse — ignoré".to_string(),
+                });
+                continue;
+            }
+            Err(e) => {
+                report.errors.push(plan::UnprocessedFile {
+                    source: mv.source.clone(),
+                    reason: format!("accès au fichier impossible : {e} — fichier laissé en place"),
+                });
+                continue;
+            }
+        };
+        if !meta.is_file() {
+            report.ignored.push(plan::UnprocessedFile {
+                source: mv.source.clone(),
+                reason: "fichier disparu depuis l'analyse — ignoré".to_string(),
+            });
+            continue;
+        }
+
+        // 2) Empreinte taille + mtime, puis hash seulement s'il était présent au plan.
+        if fingerprint_of(&meta) != mv.fingerprint {
+            report.ignored.push(plan::UnprocessedFile {
+                source: mv.source.clone(),
+                reason: "fichier modifié depuis l'analyse (taille ou date de modification) — ignoré, relancez l'analyse".to_string(),
+            });
+            continue;
+        }
+        if let Some(expected) = &mv.content_hash {
+            match sha256_file(&mv.source) {
+                Some(actual) if &actual == expected => {}
+                Some(_) => {
+                    report.ignored.push(plan::UnprocessedFile {
+                        source: mv.source.clone(),
+                        reason: "contenu du fichier modifié depuis l'analyse — ignoré, relancez l'analyse".to_string(),
+                    });
+                    continue;
+                }
+                None => {
+                    report.errors.push(plan::UnprocessedFile {
+                        source: mv.source.clone(),
+                        reason:
+                            "lecture du contenu impossible pour vérifier l'empreinte — fichier laissé en place"
+                                .to_string(),
+                    });
+                    continue;
+                }
+            }
+        }
+
+        // 3) Verrou (même test que process_file).
+        match lock_state(&mv.source) {
+            LockState::Ready => {}
+            LockState::InProgress => {
+                report.ignored.push(plan::UnprocessedFile {
+                    source: mv.source.clone(),
+                    reason: "fichier en cours de téléchargement (extension temporaire) — ignoré, nouvel essai plus tard".to_string(),
+                });
+                continue;
+            }
+            LockState::Locked => {
+                report.ignored.push(plan::UnprocessedFile {
+                    source: mv.source.clone(),
+                    reason:
+                        "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard"
+                            .to_string(),
+                });
+                continue;
+            }
+        }
+
+        // 4) Destination exacte toujours libre : jamais de nouveau nom inventé.
+        if path_exists(&mv.destination) {
+            report.ignored.push(plan::UnprocessedFile {
+                source: mv.source.clone(),
+                reason: format!(
+                    "conflit de nom apparu depuis l'analyse : {} existe désormais — aucun écrasement, aucun renommage automatique",
+                    mv.destination.display()
+                ),
+            });
+            continue;
+        }
+
+        let dest_dir = mv
+            .destination
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default();
+
+        // 5) Aucun doublon apparu dans le dossier destination.
+        let check_hash = match &mv.content_hash {
+            Some(h) => Some(h.clone()),
+            None => sha256_file(&mv.source),
+        };
+        let Some(check_hash) = check_hash else {
+            report.errors.push(plan::UnprocessedFile {
+                source: mv.source.clone(),
+                reason:
+                    "lecture du contenu impossible pour vérifier les doublons — fichier laissé en place"
+                        .to_string(),
+            });
+            continue;
+        };
+        if let Some(existing) = duplicate_in_destination(&dest_dir, &check_hash, meta.len()) {
+            report.ignored.push(plan::UnprocessedFile {
+                source: mv.source.clone(),
+                reason: format!(
+                    "doublon apparu dans la destination depuis l'analyse : {} — aucun déplacement, aucun fichier supprimé",
+                    existing.display()
+                ),
+            });
+            continue;
+        }
+
+        // 6) Dossier cible présent ou créable selon les réglages.
+        if !dir_exists(&dest_dir) {
+            if !ctx.settings.create_missing_targets {
+                report.errors.push(plan::UnprocessedFile {
+                    source: mv.source.clone(),
+                    reason: format!(
+                        "dossier cible absent : {} — création automatique désactivée, fichier laissé en place",
+                        dest_dir.display()
+                    ),
+                });
+                continue;
+            }
+            if let Err(e) = fs::create_dir_all(api_path(&dest_dir)) {
+                report.errors.push(plan::UnprocessedFile {
+                    source: mv.source.clone(),
+                    reason: format!(
+                        "création du dossier cible impossible : {} ({e}) — fichier laissé en place",
+                        dest_dir.display()
+                    ),
+                });
+                continue;
+            }
+        }
+
+        // Déplacement vers la destination exacte du plan. Tout échec va dans `errors`
+        // avec raison en français, sans `Decision`.
+        if let Err(e) = move_file(&mv.source, &mv.destination) {
+            let reason = if e.kind() == std::io::ErrorKind::NotFound {
+                "fichier disparu au moment du déplacement — fichier laissé en place".to_string()
+            } else if is_lock_error(&e) {
+                "fichier verrouillé par un autre programme au moment du déplacement — fichier laissé en place, nouvel essai plus tard".to_string()
+            } else if is_cross_device_error(&e) {
+                format!(
+                    "déplacement inter-disque impossible sans copie (aucune suppression automatique) : {} → {} · fichier laissé en place",
+                    mv.source.display(),
+                    mv.destination.display()
+                )
+            } else {
+                format!(
+                    "déplacement impossible : {} → {} ({e}) — fichier source conservé",
+                    mv.source.display(),
+                    mv.destination.display()
+                )
+            };
+            report.errors.push(plan::UnprocessedFile {
+                source: mv.source.clone(),
+                reason,
+            });
+            continue;
+        }
+
+        let mut explanation = plan::compose_explanation(mv);
+        let dest_name = mv
+            .destination
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        emit(JobEvent::Progress {
-            done: i,
-            total: paths.len(),
-            current: current.clone(),
-        });
-        match process_file(ctx, path, JobMode::Sort, &mut seen_hashes) {
-            FileOutcome::Decided(entry) => {
-                count_entry(&mut summary, &entry);
-                emit(JobEvent::Decision(entry));
-            }
-            FileOutcome::Locked { explanation } => {
-                let entry = record_ignored(ctx, path, &current, &explanation);
-                count_entry(&mut summary, &entry);
-                emit(JobEvent::Decision(entry));
-            }
-            FileOutcome::Gone => summary.ignored += 1,
+        if dest_name != file_name {
+            explanation.push_str(&format!(
+                " · renommé « {dest_name} » pour éviter un écrasement"
+            ));
         }
-        emit(JobEvent::Progress {
-            done: i + 1,
-            total: paths.len(),
-            current,
-        });
+        let new_entry = NewEntry {
+            timestamp: now_local_string(),
+            file_name: file_name.clone(),
+            source_dir: source_dir_s,
+            dest_dir: dest_dir.display().to_string(),
+            source_path: mv.source.display().to_string(),
+            dest_path: mv.destination.display().to_string(),
+            method: mv.method,
+            status: Status::Moved,
+            explanation: crate::model::truncate_chars(&explanation, 600),
+            real_kind: mv.kind.as_db().to_string(),
+            file_size: mv.size_bytes,
+            content_hash: Some(check_hash),
+        };
+        let (entry, warning) = record_executed_move(ctx, new_entry);
+        if let Some(warning) = warning {
+            report.errors.push(plan::UnprocessedFile {
+                source: mv.source.clone(),
+                reason: warning,
+            });
+        }
+        if entry.id != 0 {
+            report.moved_ids.push(entry.id);
+        }
+        report.bytes_freed += mv.size_bytes;
+        if ctx.settings.detect_duplicates && mv.kind == FileKind::Image && entry.id != 0 {
+            if let Some(phash) = perceptual_hash(&mv.destination) {
+                let _ = ctx.history.store_phash(entry.id, phash);
+            }
+        }
+        emit(JobEvent::Decision(entry));
     }
-    summary.pending_after = count_pending(ctx.settings);
-    emit(JobEvent::Pending(summary.pending_after));
-    emit(JobEvent::JobFinished(summary.clone()));
-    summary
+
+    // Sélectionnée mais absente du plan (fichier laissé en place à l'analyse, etc.).
+    for source in selected {
+        let already_reported = report.not_processed.iter().any(|p| same_path(p, source));
+        if !already_reported && !plan.moves.iter().any(|m| same_path(&m.source, source)) {
+            report.not_processed.push(source.clone());
+        }
+    }
+    report
+}
+
+fn duplicate_in_destination(dest_dir: &Path, hash: &str, size_bytes: u64) -> Option<PathBuf> {
+    let entries = fs::read_dir(api_path(dest_dir)).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let Ok(meta) = fs::symlink_metadata(api_path(&p)) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() != size_bytes {
+            continue;
+        }
+        if sha256_file(&p).as_deref() == Some(hash) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Enregistre un mouvement exécuté et signale toute trace manquante (journal / historique).
+/// Le déplacement n'est jamais annulé : la raison retournée est explicitement
+/// « déplacé mais non journalisé : … » pour l'utilisateur.
+fn record_executed_move(
+    ctx: &EngineCtx<'_>,
+    new_entry: NewEntry,
+) -> (HistoryEntry, Option<String>) {
+    match ctx.history.insert(&new_entry) {
+        Ok(entry) => {
+            let warning = append_log(ctx.log_path, &entry, entry.status.label_fr())
+                .err()
+                .map(|e| {
+                    format!(
+                        "déplacé mais non journalisé : journal des décisions non mis à jour : {e}"
+                    )
+                });
+            (entry, warning)
+        }
+        Err(err) => {
+            eprintln!("coldsort: écriture historique impossible : {err}");
+            let entry = HistoryEntry {
+                id: 0,
+                timestamp: new_entry.timestamp,
+                file_name: new_entry.file_name,
+                source_dir: new_entry.source_dir,
+                dest_dir: new_entry.dest_dir,
+                source_path: new_entry.source_path,
+                dest_path: new_entry.dest_path,
+                method: new_entry.method,
+                status: new_entry.status,
+                explanation: new_entry.explanation,
+                real_kind: new_entry.real_kind,
+                file_size: new_entry.file_size,
+                content_hash: new_entry.content_hash,
+                undone: false,
+            };
+            let log_err = append_log(ctx.log_path, &entry, entry.status.label_fr()).err();
+            let warning = match log_err {
+                Some(e) => format!(
+                    "déplacé mais non journalisé : historique non mis à jour ({err}) et journal des décisions non écrit : {e}"
+                ),
+                None => format!("déplacé mais non journalisé : historique non mis à jour : {err}"),
+            };
+            (entry, Some(warning))
+        }
+    }
 }
 
 fn count_entry(summary: &mut JobSummary, entry: &HistoryEntry) {
@@ -620,6 +940,7 @@ fn process_file(
     path: &Path,
     mode: JobMode,
     seen_hashes: &mut HashMap<String, String>,
+    capture: Option<&Arc<Mutex<plan::PlanCapture>>>,
 ) -> FileOutcome {
     let settings = ctx.settings;
     let file_name = path
@@ -652,12 +973,19 @@ fn process_file(
                 &file_name,
                 &format!("accès au fichier impossible : {e}"),
             );
+            capture_left(
+                &capture,
+                path,
+                plan::LeftCategory::Error,
+                &entry.explanation,
+            );
             return FileOutcome::Decided(entry);
         }
     };
     if !meta.is_file() {
         return FileOutcome::Gone;
     }
+    let fingerprint = fingerprint_of(&meta);
     let size_bytes = meta.len();
     let source_dir_s = source_dir.display().to_string();
 
@@ -672,6 +1000,12 @@ fn process_file(
                 path,
                 &file_name,
                 &format!("analyse des octets impossible : {e}"),
+            );
+            capture_left(
+                &capture,
+                path,
+                plan::LeftCategory::Error,
+                &entry.explanation,
             );
             return FileOutcome::Decided(entry);
         }
@@ -697,10 +1031,9 @@ fn process_file(
         }
     };
 
-    // 4) Règles explicites, 5) IA locale si ambigu, 6) heuristique puis repli.
+    // 4) Règles explicites, 5) heuristique puis repli.
     let plan = plan_choice(
         settings,
-        ctx.ai,
         path,
         &detected,
         &file_name,
@@ -728,6 +1061,12 @@ fn process_file(
             &detected,
             size_bytes,
             None,
+        );
+        capture_left(
+            &capture,
+            path,
+            plan::LeftCategory::Error,
+            &entry.explanation,
         );
         return FileOutcome::Decided(entry);
     }
@@ -762,6 +1101,12 @@ fn process_file(
                 size_bytes,
                 content_hash.clone(),
             );
+            capture_left(
+                &capture,
+                path,
+                plan::LeftCategory::Duplicate,
+                &entry.explanation,
+            );
             return FileOutcome::Decided(entry);
         }
     }
@@ -790,6 +1135,12 @@ fn process_file(
                 size_bytes,
                 content_hash.clone(),
             );
+            capture_left(
+                &capture,
+                path,
+                plan::LeftCategory::Duplicate,
+                &entry.explanation,
+            );
             return FileOutcome::Decided(entry);
         }
     }
@@ -814,6 +1165,12 @@ fn process_file(
             &detected,
             size_bytes,
             content_hash.clone(),
+        );
+        capture_left(
+            &capture,
+            path,
+            plan::LeftCategory::Error,
+            &entry.explanation,
         );
         return FileOutcome::Decided(entry);
     }
@@ -841,6 +1198,12 @@ fn process_file(
                 &detected,
                 size_bytes,
                 content_hash.clone(),
+            );
+            capture_left(
+                &capture,
+                path,
+                plan::LeftCategory::Skipped,
+                &entry.explanation,
             );
             return FileOutcome::Decided(entry);
         }
@@ -879,8 +1242,35 @@ fn process_file(
             &explanation,
             &detected,
             size_bytes,
-            content_hash,
+            content_hash.clone(),
         );
+        // Journal en échec (entrée non persistée, id 0) : ne pas inscrire un
+        // mouvement au plan sans trace ; le fichier reste en place (Error).
+        if entry.id == 0 {
+            capture_left(
+                &capture,
+                path,
+                plan::LeftCategory::Error,
+                "journal indisponible : décision non journalisée — fichier laissé en place",
+            );
+            return FileOutcome::Decided(entry);
+        }
+        if let Some(cap) = &capture {
+            let mut guard = cap.lock().unwrap_or_else(|e| e.into_inner());
+            guard.moves.push(plan::PlannedMove {
+                source: path.to_path_buf(),
+                destination: dest_path.clone(),
+                raison_fr: plan.raison_fr.clone(),
+                preuves: plan.preuves.clone(),
+                method: plan.method,
+                kind: detected.kind,
+                size_bytes,
+                fingerprint,
+                content_hash: content_hash.clone(),
+                a_verifier: plan.a_verifier,
+                simulated_entry_id: entry.id,
+            });
+        }
         return FileOutcome::Decided(entry);
     }
 
@@ -1010,6 +1400,22 @@ fn process_file(
     FileOutcome::Decided(entry)
 }
 
+fn capture_left(
+    capture: &Option<&Arc<Mutex<plan::PlanCapture>>>,
+    source: &Path,
+    category: plan::LeftCategory,
+    raison_fr: &str,
+) {
+    if let Some(cap) = capture {
+        let mut guard = cap.lock().unwrap_or_else(|e| e.into_inner());
+        guard.left_in_place.push(plan::LeftInPlace {
+            source: source.to_path_buf(),
+            category,
+            raison_fr: raison_fr.to_string(),
+        });
+    }
+}
+
 fn record_simple_error(
     ctx: &EngineCtx<'_>,
     path: &Path,
@@ -1118,13 +1524,18 @@ fn find_duplicate(
     None
 }
 
+pub mod plan;
 mod planning;
 mod runtime;
 #[cfg(test)]
 mod tests;
 
+pub use plan::{
+    build_plan, ExecutionReport, FrozenPlan, LeftCategory, LeftInPlace, PlannedMove, StopToken,
+    UnprocessedFile,
+};
 use planning::plan_choice;
 pub use runtime::{
     folder_is_accessible, run_watcher, summary_message, text_contains_keyword, undo_entries,
-    worker_run_job, worker_run_paths, worker_undo,
+    worker_execute_plan, worker_run_job, worker_undo,
 };

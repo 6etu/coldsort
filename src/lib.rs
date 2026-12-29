@@ -1,6 +1,6 @@
 //! ColdSort — tri intelligent, local et réversible du dossier Téléchargements.
 //!
-//! Le cœur (`detector`, `extractor`, `classifier`, `ollama`, `engine`, `history`, `config`)
+//! Le cœur (`detector`, `extractor`, `classifier`, `engine`, `history`, `config`)
 //! est indépendant de l'interface et couvert par des tests unitaires.
 
 pub mod app;
@@ -13,6 +13,5 @@ pub mod engine;
 pub mod extractor;
 pub mod history;
 pub mod model;
-pub mod ollama;
 mod tray;
 pub mod ui;
