@@ -806,7 +806,7 @@ pub fn execute_plan(
         report.bytes_freed += mv.size_bytes;
         if ctx.settings.detect_duplicates && mv.kind == FileKind::Image && entry.id != 0 {
             if let Some(phash) = perceptual_hash(&mv.destination) {
-                let _ = ctx.history.store_phash(entry.id, phash);
+                let _ = ctx.history.store_phash(entry.id, &phash);
             }
         }
         emit(JobEvent::Decision(entry));
