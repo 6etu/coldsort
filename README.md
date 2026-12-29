@@ -10,7 +10,7 @@ Application de bureau Windows, 100 % Rust (egui / eframe) : un seul exécutable,
 
 ## Ce qu'il fait
 
-- **vraie nature des fichiers** : signatures binaires (PDF, images, vidéos, audio, archives, exécutables…), inspection des archives OOXML/ODF/EPUB, extraction du texte des documents (PDF, Word, ODT, tableurs, présentations, RTF, HTML) ;
+- **vraie nature des fichiers** : signatures binaires (PDF, images, vidéos, audio, archives, exécutables…), inspection des archives ZIP (DOCX, XLSX, ODT, EPUB, APK…), extraction du texte des documents (PDF, Word, ODT, tableurs, présentations, RTF, HTML) ;
 - **rangement par règles ou par thème** : dossiers cibles configurables (extensions, mots-clés, types MIME, bornes de taille, sous-dossiers de contenu) ; pour les documents, le thème (factures, contrats, CV, cours, reçus, administratif…) affine la destination ;
 - **simulation par défaut** : « Analyser maintenant » affiche le plan proposé — fichier, destination, explication — et vous cochez ce que vous voulez exécuter ; « Trier maintenant » déplace réellement ;
 - **réversible** : chaque déplacement est journalisé (SQLite + `decisions.log`) ; l'écran historique annule ligne par ligne ou en lot, y compris entre disques ;
@@ -85,8 +85,8 @@ enabled = true
 
 Une règle qui porte des mots-clés, des types MIME ou des bornes de taille est évaluée en premier, dans l'ordre de la liste ; une règle n'accepte que les fichiers de sa famille (`kind`). Les anciennes sections `[ai]` sont lues et ignorées (compatibilité).
 
-- **démarrage automatique** : entrée dans `Run` de l'utilisateur courant (Windows) ou `~/.config/autostart` (Linux), sans droits d'administrateur ;
-- **barre des tâches** : clic gauche pour rouvrir la fenêtre, clic droit pour le menu « Quitter » ; la croix masque la fenêtre sans quitter (Windows et Linux).
+- **démarrage automatique** : entrée dans le registre `Run` de l'utilisateur courant, sans droits d'administrateur ;
+- **barre des tâches** : clic gauche pour rouvrir la fenêtre, clic droit pour le menu « Quitter » ; la croix masque la fenêtre sans quitter.
 
 ## Raccourcis
 
@@ -125,8 +125,9 @@ Le classement est **100 % heuristique, local et déterministe** : aucune IA, auc
 - **simulation par défaut** et confirmation avant déplacement ;
 - **aucune suppression**, **aucun écrasement** : les conflits de nom reçoivent un suffixe (`facture (1).pdf`) ;
 - **doublons** identiques (SHA-256) et visuels signalés et ignorés ;
+- **autre disque** : déplacement par copie vérifiée (taille comparée avant la suppression de la source) ; si la copie échoue, la source reste en place ;
 - **fichiers temporaires** (`.crdownload`, `.part`, `.tmp`, `~$…`) et **verrouillés** détectés, ignorés puis retentés ;
-- **confinement** : seuls les fichiers de la racine du dossier surveillé sont traités ;
+- **portée** : seuls les fichiers de la racine du dossier surveillé sont traités ;
 - **chemins longs** (`\\?\`) et **Unicode** gérés ; un fichier illisible ou corrompu ne bloque pas la passe ;
 - **journalisation** systématique dans SQLite et `decisions.log` ; **aucune télémétrie**.
 
@@ -169,10 +170,9 @@ Le cœur (`detector`, `extractor`, `classifier`, `engine`, `history`, `config`) 
 
 ## Limitations connues
 
-- **déplacement sur le même volume uniquement** : un déplacement vers un autre disque est refusé avec une explication claire (le fichier reste en place) ;
 - **racine du dossier surveillé uniquement** : les sous-dossiers existants ne sont pas parcourus, les dossiers cibles ne sont jamais réanalysés ;
 - **extraction de texte** : les PDF scannés et les anciens formats binaires (`.doc`, `.xls`, `.ppt`) n'ont pas de texte et retombent sur les règles et l'extension ;
-- **historique** : un fichier déplacé manuellement hors de ColdSort n'est pas détecté au-delà d'une destination absente.
+- **historique** : les déplacements faits à la main ne sont pas suivis ; l'annulation échoue alors avec la raison exacte dans l'historique.
 
 ---
 
