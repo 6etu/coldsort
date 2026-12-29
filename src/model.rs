@@ -65,12 +65,20 @@ impl fmt::Display for FileKind {
 }
 
 /// Méthode qui a choisi la destination.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     Rule,
     Analysis,
     Ai,
+}
+
+/// Sérialisation JSON en libellés français, alignée sur l'export CSV
+/// (« règle », « analyse », « ia ») — lisible par un humain comme par un tableur.
+impl Serialize for Method {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.label_fr())
+    }
 }
 
 impl Method {
@@ -106,7 +114,7 @@ impl fmt::Display for Method {
 }
 
 /// Statut d'une décision dans l'historique.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     Simulated,
@@ -115,6 +123,14 @@ pub enum Status {
     Ignored,
     Error,
     Undone,
+}
+
+/// Sérialisation JSON en libellés français, alignée sur l'export CSV
+/// (« déplacé », « simulé », « doublon »…).
+impl Serialize for Status {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.label_fr())
+    }
 }
 
 impl Status {
@@ -212,12 +228,13 @@ pub fn tokenize(normalized: &str) -> Vec<String> {
 }
 
 /// Cherche un mot-clé (déjà normalisé) dans un texte normalisé.
-/// Les mots-clés courts (≤ 3 caractères) doivent correspondre à un mot entier.
+/// Les mots-clés courts (≤ 6 caractères) doivent correspondre à un mot entier
+/// (sinon « plan » attraperait « planning ») ; au-delà, la sous-chaîne suffit.
 pub fn keyword_in_text(keyword_norm: &str, haystack_norm: &str) -> bool {
     if keyword_norm.is_empty() {
         return false;
     }
-    if keyword_norm.len() <= 3 && !keyword_norm.contains(' ') {
+    if keyword_norm.len() <= 6 && !keyword_norm.contains(' ') {
         tokenize(haystack_norm).iter().any(|t| t == keyword_norm)
     } else {
         haystack_norm.contains(keyword_norm)

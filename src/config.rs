@@ -474,6 +474,8 @@ impl Settings {
         self.ai.model = self.ai.model.trim().to_string();
         for target in &mut self.targets {
             target.name = target.name.trim().to_string();
+            // Un dossier cible sans nom (ou sans chemin) ne décrit rien d'utile.
+            let path_empty = target.path.to_string_lossy().trim().is_empty();
             target.extensions = normalize_list(&target.extensions, true);
             target.keywords = normalize_list(&target.keywords, false);
             target.mime_types = normalize_list(&target.mime_types, false)
@@ -485,6 +487,16 @@ impl Settings {
             }
             if target.max_size_mb < 0.0 || !target.max_size_mb.is_finite() {
                 target.max_size_mb = 0.0;
+            }
+            // Bornes incohérentes : l'utilisateur a échangé le minimum et le maximum.
+            if target.min_size_mb > 0.0
+                && target.max_size_mb > 0.0
+                && target.min_size_mb > target.max_size_mb
+            {
+                std::mem::swap(&mut target.min_size_mb, &mut target.max_size_mb);
+            }
+            if path_empty || target.name.is_empty() {
+                target.enabled = false;
             }
         }
     }

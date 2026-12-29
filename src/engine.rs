@@ -238,11 +238,13 @@ pub fn api_path(path: &Path) -> PathBuf {
     if cfg!(windows) {
         let s = path.to_string_lossy();
         if s.len() >= 240 && !s.starts_with(r"\\?") && !s.starts_with(r"\\.") {
+            // Les préfixes \\?\ et \\?\UNC\ n'interprètent pas les « / » :
+            // ils ne sont passés aux API Windows qu'avec des séparateurs « \ ».
             if let Some(rest) = s.strip_prefix(r"\\") {
-                return PathBuf::from(format!(r"\\?\UNC\{rest}"));
+                return PathBuf::from(format!(r"\\?\UNC\{}", rest.replace('/', r"\")));
             }
             if path.is_absolute() {
-                return PathBuf::from(format!(r"\\?\{s}"));
+                return PathBuf::from(format!(r"\\?\{}", s.replace('/', r"\")));
             }
         }
     }
@@ -381,8 +383,17 @@ fn sha256_file(path: &Path) -> Option<String> {
     Some(hex)
 }
 
+/// Au-delà de ce nombre de pixels, l'empreinte perceptive renonce (décodage
+/// coûteux / risque mémoire sur des images immenses).
+const MAX_PHASH_PIXELS: u64 = 40_000_000;
+
 /// Empreinte perceptive (dHash 9x8) pour repérer des images visuellement proches.
 fn perceptual_hash(path: &Path) -> Option<String> {
+    // Dimensions d'abord, sans décoder : refuse proprement les images démesurées.
+    let (width, height) = image::image_dimensions(api_path(path)).ok()?;
+    if u64::from(width) * u64::from(height) > MAX_PHASH_PIXELS {
+        return None;
+    }
     let img = image::open(api_path(path)).ok()?;
     let gray = img.to_luma8();
     let small = image::imageops::resize(&gray, 9, 8, image::imageops::FilterType::Nearest);
@@ -807,8 +818,21 @@ pub fn execute_plan(
                 let _ = ctx.history.store_phash(entry.id, &phash);
             }
         }
-        emit(JobEvent::Decision(entry));
+        // Une entrée sans trace (id 0, historique indisponible) ne part pas en
+        // décision : l'utilisateur est déjà prévenu via `errors` et l'undo
+        // refuse explicitement l'id 0 — pas d'entrée fantôme à l'écran.
+        if entry.id != 0 {
+            emit(JobEvent::Decision(entry));
+        }
     }
+
+    // Dernière progression : tous les fichiers cochés ont été traités, la barre
+    // atteint le total (comme la passe de tri direct).
+    emit(JobEvent::Progress {
+        done: total_selected,
+        total: total_selected,
+        current: String::new(),
+    });
 
     // Sélectionnée mais absente du plan (fichier laissé en place à l'analyse, etc.).
     for source in selected {
@@ -1076,8 +1100,14 @@ fn process_file(
         None
     };
     if let (Some(hash), Some(_)) = (&content_hash, &content_hash) {
-        if let Some(reference) = find_duplicate(ctx, hash, size_bytes, &plan.dest_dir, seen_hashes)
-        {
+        if let Some(reference) = find_duplicate(
+            ctx,
+            hash,
+            size_bytes,
+            &plan.dest_dir,
+            seen_hashes,
+            mode == JobMode::Simulate,
+        ) {
             let would_be =
                 resolve_destination(&plan.dest_dir, &file_name, settings.rename_conflicts)
                     .unwrap_or_else(|| plan.dest_dir.join(&file_name));
@@ -1392,8 +1422,12 @@ fn process_file(
         size_bytes,
         content_hash,
     );
-    if let Some(phash) = &phash {
-        let _ = ctx.history.store_phash(entry.id, phash);
+    // Pas d'empreinte pour une entrée sans id (échec d'historique) : éviter une
+    // ligne orpheline dans image_phash (le garde id != 0 du chemin execute_plan).
+    if entry.id != 0 {
+        if let Some(phash) = &phash {
+            let _ = ctx.history.store_phash(entry.id, phash);
+        }
     }
     FileOutcome::Decided(entry)
 }
@@ -1483,11 +1517,19 @@ fn find_duplicate(
     size_bytes: u64,
     dest_dir: &Path,
     seen_hashes: &mut HashMap<String, String>,
+    simulation: bool,
 ) -> Option<String> {
     if let Some(reference) = seen_hashes.get(hash) {
-        if path_exists(Path::new(reference)) || reference.contains('/') || reference.contains('\\')
-        {
-            // En simulation, le fichier de référence n'existe pas encore : l'empreinte suffit.
+        // En simulation, le fichier de référence n'existe pas encore (destination
+        // planifiée) : le chemin suffit comme preuve. En tri réel, la référence
+        // doit toujours être là — sinon le fichier supprimé entre-temps n'est
+        // plus un doublon valable.
+        let valid = if simulation {
+            reference.contains('/') || reference.contains('\\')
+        } else {
+            path_exists(Path::new(reference))
+        };
+        if valid {
             return Some(reference.clone());
         }
     }

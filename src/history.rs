@@ -33,7 +33,9 @@ pub struct HistoryEntry {
 }
 
 impl HistoryEntry {
-    /// Vrai si l'entrée peut être annulée (déplacement réel, non annulé, fichier destination encore présent).
+    /// Vrai si l'entrée peut être annulée (déplacement réel, non annulé).
+    /// La présence du fichier à la destination n'est pas testée ici :
+    /// l'annulation la revérifie et échou proprement si le fichier a disparu.
     pub fn is_undoable(&self) -> bool {
         self.status == Status::Moved && !self.undone
     }

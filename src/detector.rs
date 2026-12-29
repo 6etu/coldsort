@@ -2,6 +2,7 @@
 //! L'extension n'est jamais utilisée pour décider : elle sert uniquement à signaler
 //! un décalage entre le nom et le contenu réel.
 
+use crate::engine::api_path;
 use crate::model::FileKind;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -37,7 +38,7 @@ pub struct ZipClassification {
 /// Lit les premiers octets du fichier et inspecte les archives ZIP (DOCX, ODT, APK…).
 pub fn detect_path(path: &Path) -> Result<DetectedFile, String> {
     let ext = extension_of(path);
-    let mut file = File::open(path).map_err(|e| format!("ouverture du fichier : {e}"))?;
+    let mut file = File::open(api_path(path)).map_err(|e| format!("ouverture du fichier : {e}"))?;
     let mut head = vec![0u8; 64 * 1024];
     let n = file
         .read(&mut head)
@@ -45,7 +46,8 @@ pub fn detect_path(path: &Path) -> Result<DetectedFile, String> {
     head.truncate(n);
 
     if is_zip_magic(&head) {
-        let mut zip_file = File::open(path).map_err(|e| format!("ouverture de l'archive : {e}"))?;
+        let mut zip_file =
+            File::open(api_path(path)).map_err(|e| format!("ouverture de l'archive : {e}"))?;
         if let Ok(mut archive) = ZipArchive::new(&mut zip_file) {
             let mut names = Vec::new();
             for i in 0..archive.len() {
@@ -579,8 +581,19 @@ pub fn detect_bytes(bytes: &[u8], ext_hint: &str) -> DetectedFile {
         return build(&ext, FileKind::Document, "text/html", "html", "page HTML");
     }
 
+    // Un fichier vide (0 octet) n'est pas du texte : classement Other
+    // « fichier vide », avant tout autre essai de classification.
+    if bytes.is_empty() {
+        return build(
+            &ext,
+            FileKind::Other,
+            "application/octet-stream",
+            "empty",
+            "fichier vide",
+        );
+    }
     let is_text = looks_like_text(bytes);
-    if is_text || bytes.is_empty() {
+    if is_text {
         let sample = String::from_utf8_lossy(bytes);
         let s = sample.trim_start_matches('\u{feff}').trim_start();
         if ext == "json"
@@ -666,16 +679,6 @@ pub fn detect_bytes(bytes: &[u8], ext_hint: &str) -> DetectedFile {
             "text/plain",
             "text",
             "texte brut sans signature binaire",
-        );
-    }
-
-    if bytes.is_empty() {
-        return build(
-            &ext,
-            FileKind::Other,
-            "application/octet-stream",
-            "empty",
-            "fichier vide",
         );
     }
 
@@ -1163,6 +1166,15 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("JPEG"));
+    }
+
+    #[test]
+    fn fichier_vide_classe_autre_et_non_document() {
+        let d = detect_bytes(&[], "pdf");
+        assert_eq!(d.kind, FileKind::Other);
+        assert_eq!(d.mime, "application/octet-stream");
+        assert_eq!(d.format, "empty");
+        assert_eq!(d.detail, "fichier vide");
     }
 
     #[test]
