@@ -775,6 +775,33 @@ fn run_job_stop_between_files_counts_remaining_ignored() {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn api_path_normalise_les_barres_obliques_des_chemins_longs() {
+    // Un chemin > 240 caractères écrit avec des « / » doit être préfixé \\?\ et
+    // converti en « \ » : les API Windows n'interprètent pas les « / » sous ce préfixe.
+    let mut long = String::from("C:/Users/Teo/Downloads/");
+    while long.len() < 260 {
+        long.push_str("dossier-de-test/");
+    }
+    long.push_str("facture_edf.pdf");
+    assert!(long.len() >= 240, "{}", long.len());
+
+    let got = api_path(std::path::Path::new(&long))
+        .to_string_lossy()
+        .to_string();
+    assert!(
+        got.starts_with(r"\\?\C:\Users\Teo\Downloads\dossier-de-test\"),
+        "{got}"
+    );
+    assert!(!got.contains('/'), "{got}");
+    assert_eq!(got.trim_start_matches(r"\\?\"), long.replace('/', r"\"));
+
+    // Chemin court : aucun préfixe ajouté, aucune conversion.
+    let court = std::path::Path::new(r"C:\Users\Teo\facture.pdf");
+    assert_eq!(api_path(court), court.to_path_buf());
+}
+
 #[test]
 fn doublon_visuel_non_identique_detecte() {
     let env = TestEnv::new();

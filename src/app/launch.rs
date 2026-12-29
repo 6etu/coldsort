@@ -34,9 +34,17 @@ impl eframe::App for ColdSortApp {
 
         let hide_on_close =
             !self.quit_requested && self.screenshot.is_none() && self.tray.is_some();
-        if ctx.input(|i| i.viewport().close_requested()) && hide_on_close {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        if ctx.input(|i| i.viewport().close_requested()) {
+            // Persistance immédiate des réglages en attente (fermeture, quitter
+            // du tray) : ne pas dépendre du debounce de 650 ms qui peut ne
+            // jamais arriver si l'application part à l'instant.
+            if self.config_dirty {
+                self.save_config_now();
+            }
+            if hide_on_close {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            }
         }
 
         if let Some(t) = &self.toast {

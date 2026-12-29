@@ -363,12 +363,42 @@ impl ColdSortApp {
                 Ok(text) => match toml::from_str::<Settings>(&text) {
                     Ok(mut imported) => {
                         imported.normalize();
+                        // État de départ de l'entrée de démarrage automatique :
+                        // si l'import la fait changer, on met le registre à jour.
+                        let prev_start = self.settings.launch_at_startup;
                         self.settings = imported;
                         self.save_config_now();
                         if self.last_saved == self.settings {
                             self.refresh_history();
                             self.refresh_pending_async();
-                            self.toast("configuration importée", ToastKind::Success);
+                            let mut import_msg = "configuration importée".to_string();
+                            let mut start_kind = ToastKind::Success;
+                            if !self.demo && self.settings.launch_at_startup != prev_start {
+                                let wanted = self.settings.launch_at_startup;
+                                let startup = if wanted {
+                                    crate::autostart::enable()
+                                } else {
+                                    crate::autostart::disable()
+                                };
+                                import_msg = match startup {
+                                    Ok(()) => {
+                                        if wanted {
+                                            "configuration importée · entrée de démarrage Windows ajoutée"
+                                                .to_string()
+                                        } else {
+                                            "configuration importée · entrée de démarrage Windows retirée"
+                                                .to_string()
+                                        }
+                                    }
+                                    Err(e) => {
+                                        start_kind = ToastKind::Warn;
+                                        format!(
+                                            "configuration importée · démarrage automatique non mis à jour : {e}"
+                                        )
+                                    }
+                                };
+                            }
+                            self.toast(import_msg, start_kind);
                         } else {
                             self.toast(
                                 "la configuration n'a pas pu être enregistrée",

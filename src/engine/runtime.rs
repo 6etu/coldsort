@@ -119,14 +119,28 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             );
             continue;
         }
-        if let Err(e) = ctx.history.mark_undone(id) {
-            report.failed += 1;
-            report.failures.push((
-                name.clone(),
-                format!("fichier remis en place mais historique non mis à jour : {e}"),
-            ));
-            let _ = append_log(ctx.log_path, &entry, "annulé (historique non mis à jour)");
-            continue;
+        match ctx.history.mark_undone(id) {
+            // Un `Ok(false)` signifie que l'entrée n'était plus « déplacé » au
+            // moment de la mise à jour : échec explicite, jamais compté restauré.
+            Ok(false) => {
+                report.failed += 1;
+                report.failures.push((
+                    name.clone(),
+                    "entrée déjà annulée — rien de plus à restaurer".to_string(),
+                ));
+                let _ = append_log(ctx.log_path, &entry, "annulation impossible (déjà annulée)");
+                continue;
+            }
+            Err(e) => {
+                report.failed += 1;
+                report.failures.push((
+                    name.clone(),
+                    format!("fichier remis en place mais historique non mis à jour : {e}"),
+                ));
+                let _ = append_log(ctx.log_path, &entry, "annulé (historique non mis à jour)");
+                continue;
+            }
+            Ok(true) => {}
         }
         let mut undo_entry = entry.clone();
         undo_entry.dest_path = restore_path.display().to_string();
@@ -262,18 +276,18 @@ pub fn worker_execute_plan(
             } else {
                 String::new()
             };
+            // Un seul message : les Notice successives remplacent le toast
+            // précédent, les motifs de queue étaient donc perdus à l'écran.
             let _ = tx.send(JobEvent::Notice(format!(
-                "{} · {} fichier(s) laissé(s) en place{suffix}",
+                "{} · {} fichier(s) laissé(s) en place{suffix} · {}",
                 if report.stopped {
                     "tri arrêté"
                 } else {
                     "tri terminé"
                 },
                 report.ignored.len() + report.errors.len(),
+                reasons.join(" · "),
             )));
-            for r in reasons {
-                let _ = tx.send(JobEvent::Notice(r));
-            }
         }
     }
     let _ = tx.send(JobEvent::JobFinished(summary));

@@ -1057,10 +1057,16 @@ impl ColdSortApp {
             PathBuf::from(&entry.dest_path)
         } else if !entry.source_path.is_empty() && Path::new(&entry.source_path).exists() {
             PathBuf::from(&entry.source_path)
-        } else if !entry.dest_dir.is_empty() {
+        } else if !entry.dest_dir.is_empty() && Path::new(&entry.dest_dir).exists() {
             PathBuf::from(&entry.dest_dir)
-        } else {
+        } else if !entry.source_dir.is_empty() && Path::new(&entry.source_dir).exists() {
             PathBuf::from(&entry.source_dir)
+        } else {
+            self.toast(
+                "fichier introuvable — déplacé ou supprimé hors ColdSort",
+                ToastKind::Warn,
+            );
+            return;
         };
         match open_path(&target) {
             Ok(()) => {}
