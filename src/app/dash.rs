@@ -494,8 +494,6 @@ impl ColdSortApp {
         let paused = self.paused;
         let sim = self.settings.simulation_default;
         let interval = self.settings.watch_interval_secs;
-        let ai_enabled = self.settings.ai.enabled;
-        let ai_model = self.settings.ai.model.clone();
 
         ui::card_frame().show(ui, |ui| {
             ui.set_width(inner_w);
@@ -637,17 +635,6 @@ impl ColdSortApp {
                     } else {
                         ui::TEXT_SOFT
                     },
-                );
-                let ai_label = if ai_enabled {
-                    format!("activée · {ai_model}")
-                } else {
-                    "désactivée".to_string()
-                };
-                info_row(
-                    ui,
-                    "ia locale",
-                    &ai_label,
-                    if ai_enabled { ui::TEXT_SOFT } else { ui::MUTED },
                 );
             }
         });

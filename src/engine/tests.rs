@@ -1,5 +1,6 @@
+use super::planning::compose_choice_explanation;
 use super::*;
-use crate::config::{AiSettings, FolderKind};
+use crate::config::FolderKind;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc;
 
@@ -35,12 +36,11 @@ impl TestEnv {
         }
     }
 
-    fn ctx<'a>(&'a self, ai: Option<&'a OllamaClient>) -> EngineCtx<'a> {
+    fn ctx<'a>(&'a self) -> EngineCtx<'a> {
         EngineCtx {
             settings: &self.settings,
             history: &self.history,
             log_path: &self.log_path,
-            ai,
         }
     }
 }
@@ -108,7 +108,9 @@ fn simulation_par_defaut_ne_touche_a_rien() {
     .unwrap();
 
     let mut events = Vec::new();
-    let summary = run_job(&env.ctx(None), JobMode::Simulate, &mut |ev| events.push(ev));
+    let summary = run_job(&env.ctx(), JobMode::Simulate, &no_stop(), &mut |ev| {
+        events.push(ev)
+    });
     assert_eq!(summary.mode, Some(JobMode::Simulate));
     assert_eq!(summary.total, 3);
     assert_eq!(summary.simulated, 3);
@@ -176,6 +178,22 @@ fn simulation_par_defaut_ne_touche_a_rien() {
     assert!(log.contains("méthode=analyse"));
 }
 
+fn execute_selected(
+    env: &TestEnv,
+    plan: &FrozenPlan,
+    selected: &[PathBuf],
+) -> (ExecutionReport, Vec<JobEvent>) {
+    let stop: StopToken = Arc::new(AtomicBool::new(false));
+    let mut events = Vec::new();
+    let report = execute_plan(&env.ctx(), plan, selected, &stop, &mut |ev| events.push(ev));
+    (report, events)
+}
+
+/// Jeton d'arrêt jamais activé, pour les passes qui vont au bout.
+fn no_stop() -> StopToken {
+    Arc::new(AtomicBool::new(false))
+}
+
 #[test]
 fn plan_simulation_execution_deplace_la_selection() {
     let env = TestEnv::new();
@@ -186,30 +204,24 @@ fn plan_simulation_execution_deplace_la_selection() {
     .unwrap();
     fs::write(env.downloads.join("photo.docx"), JPEG).unwrap();
 
-    let summary = run_job(&env.ctx(None), JobMode::Simulate, &mut |_| {});
-    assert_eq!(summary.simulated, 2);
-    let plan: Vec<PathBuf> = env
-        .history
-        .all()
-        .unwrap()
-        .into_iter()
-        .filter(|e| e.status == Status::Simulated)
-        .map(|e| PathBuf::from(e.source_path))
-        .collect();
-    assert_eq!(plan.len(), 2);
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let selected: Vec<PathBuf> = plan.moves.iter().map(|m| m.source.clone()).collect();
+    assert_eq!(selected.len(), 2);
 
-    let result = run_paths(&env.ctx(None), &plan, &mut |_| {});
-    assert_eq!(result.moved, 2);
-    assert_eq!(result.duplicates, 0);
-    assert_eq!(result.errors, 0);
-    assert!(
+    let (report, _events) = execute_selected(&env, &plan, &selected);
+    assert!(report.fatal.is_none());
+    assert_eq!(report.moved_ids.len(), 2);
+    assert!(report.ignored.is_empty(), "{:?}", report.ignored);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(report.bytes_freed > 0);
+    assert_eq!(
         env.history
             .all()
             .unwrap()
             .iter()
             .filter(|e| e.status == Status::Moved)
-            .count()
-            == 2
+            .count(),
+        2
     );
     assert!(env
         .downloads
@@ -217,6 +229,550 @@ fn plan_simulation_execution_deplace_la_selection() {
         .exists());
     assert!(env.downloads.join("ColdSort/Images/photo.docx").exists());
     assert!(!env.downloads.join("facture_edf.pdf").exists());
+}
+
+#[test]
+fn execute_plan_moves_only_selected_at_exact_destination() {
+    let env = TestEnv::new();
+    fs::write(
+        env.downloads.join("facture_edf.pdf"),
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    fs::write(env.downloads.join("photo.docx"), JPEG).unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let facture = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap();
+    let selected = vec![facture.source.clone()];
+    let (report, events) = execute_selected(&env, &plan, &selected);
+    assert!(report.fatal.is_none());
+    assert_eq!(report.moved_ids.len(), 1);
+    assert!(report.ignored.is_empty(), "{:?}", report.ignored);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(
+        facture.destination.exists(),
+        "destination exacte du plan : {}",
+        facture.destination.display()
+    );
+    assert!(
+        env.downloads.join("photo.docx").exists(),
+        "non sélectionné : reste en place"
+    );
+    assert!(!env.downloads.join("ColdSort/Images/photo.docx").exists());
+    assert!(!env.downloads.join("facture_edf.pdf").exists());
+
+    let decision_count = events
+        .iter()
+        .filter(|e| matches!(e, JobEvent::Decision(_)))
+        .count();
+    assert_eq!(
+        decision_count, 1,
+        "une seule décision émise, pour le fichier coché"
+    );
+    let all = env.history.all().unwrap();
+    let moved: Vec<_> = all.iter().filter(|e| e.status == Status::Moved).collect();
+    assert_eq!(moved.len(), 1);
+    assert_eq!(PathBuf::from(&moved[0].dest_path), facture.destination);
+    assert_eq!(
+        moved[0].explanation,
+        super::plan::compose_explanation(facture),
+        "l'explication journalisée est celle du plan (compose_explanation)"
+    );
+}
+
+#[test]
+fn execute_plan_skips_file_changed_since_plan() {
+    let env = TestEnv::new();
+    let path = env.downloads.join("facture_edf.pdf");
+    fs::write(
+        &path,
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap()
+        .clone();
+
+    // Réécriture après le plan : taille différente → empreinte changée.
+    fs::write(
+        &path,
+        minimal_pdf(
+            "Facture EDF electricite montant TTC 128,40 EUR — contenu rallongé après le plan",
+        ),
+    )
+    .unwrap();
+
+    let (report, events) = execute_selected(&env, &plan, &[m.source.clone()]);
+    assert_eq!(report.moved_ids.len(), 0);
+    assert_eq!(report.ignored.len(), 1, "{:?}", report.errors);
+    assert!(
+        report.ignored[0].reason.contains("modifié"),
+        "{}",
+        report.ignored[0].reason
+    );
+    assert!(path.exists(), "le fichier modifié reste en place");
+    assert!(!m.destination.exists());
+    assert!(events.iter().all(|e| !matches!(e, JobEvent::Decision(_))));
+}
+
+#[test]
+fn execute_plan_skips_file_deleted_since_plan() {
+    let env = TestEnv::new();
+    let path = env.downloads.join("facture_edf.pdf");
+    fs::write(
+        &path,
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap()
+        .clone();
+    fs::remove_file(&path).unwrap();
+
+    let (report, _events) = execute_selected(&env, &plan, &[m.source.clone()]);
+    assert_eq!(report.moved_ids.len(), 0);
+    assert_eq!(report.ignored.len(), 1, "{:?}", report.errors);
+    assert!(
+        report.ignored[0].reason.contains("disparu"),
+        "{}",
+        report.ignored[0].reason
+    );
+    assert!(!m.destination.exists());
+}
+
+#[test]
+fn execute_plan_skips_name_conflict_appeared() {
+    let env = TestEnv::new();
+    let path = env.downloads.join("facture_edf.pdf");
+    fs::write(
+        &path,
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap()
+        .clone();
+
+    // Le fichier à la destination exacte apparaît après le plan.
+    let dest_dir = m.destination.parent().unwrap().to_path_buf();
+    fs::create_dir_all(&dest_dir).unwrap();
+    fs::write(&m.destination, b"contenu concurrent").unwrap();
+
+    let (report, events) = execute_selected(&env, &plan, &[m.source.clone()]);
+    assert_eq!(report.moved_ids.len(), 0);
+    assert_eq!(report.ignored.len(), 1, "{:?}", report.errors);
+    assert!(
+        report.ignored[0].reason.contains("conflit de nom"),
+        "{}",
+        report.ignored[0].reason
+    );
+    assert_eq!(
+        fs::read(&m.destination).unwrap(),
+        b"contenu concurrent",
+        "aucun écrasement"
+    );
+    assert!(path.exists(), "la source reste en place");
+    let names: Vec<String> = fs::read_dir(&dest_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert!(
+        names.iter().all(|n| !n.contains('(')),
+        "aucun nom inventé : {names:?}"
+    );
+    assert!(events.iter().all(|e| !matches!(e, JobEvent::Decision(_))));
+}
+
+#[test]
+fn execute_plan_skips_duplicate_appeared_in_destination() {
+    let env = TestEnv::new();
+    let pdf = minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR");
+    fs::write(env.downloads.join("facture_edf.pdf"), &pdf).unwrap();
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap()
+        .clone();
+
+    // Un contenu identique arrive à la destination après le plan.
+    let dest_dir = m.destination.parent().unwrap().to_path_buf();
+    fs::create_dir_all(&dest_dir).unwrap();
+    fs::write(dest_dir.join("copie_arrivee.pdf"), &pdf).unwrap();
+
+    let (report, events) = execute_selected(&env, &plan, &[m.source.clone()]);
+    assert_eq!(report.moved_ids.len(), 0);
+    assert_eq!(report.ignored.len(), 1, "{:?}", report.errors);
+    assert!(
+        report.ignored[0].reason.contains("doublon apparu"),
+        "{}",
+        report.ignored[0].reason
+    );
+    assert!(env.downloads.join("facture_edf.pdf").exists());
+    assert!(!m.destination.exists());
+    assert!(events.iter().all(|e| !matches!(e, JobEvent::Decision(_))));
+}
+
+#[test]
+fn execute_plan_refuses_plan_from_other_watched_folder() {
+    let mut env = TestEnv::new();
+    fs::write(
+        env.downloads.join("facture_edf.pdf"),
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let selected: Vec<PathBuf> = plan.moves.iter().map(|m| m.source.clone()).collect();
+    assert_eq!(selected.len(), 1);
+
+    let other = env.dir.join("AutreSurveille");
+    fs::create_dir_all(&other).unwrap();
+    env.settings.watched_folder = other;
+
+    let (report, events) = execute_selected(&env, &plan, &selected);
+    assert!(
+        report
+            .fatal
+            .as_deref()
+            .unwrap_or("")
+            .contains("autre dossier surveillé"),
+        "{:?}",
+        report.fatal
+    );
+    assert!(report.moved_ids.is_empty());
+    assert!(events.iter().all(|e| !matches!(e, JobEvent::Decision(_))));
+    assert!(
+        env.downloads.join("facture_edf.pdf").exists(),
+        "rien n'est déplacé"
+    );
+    assert!(!env.downloads.join("ColdSort").exists());
+}
+
+#[test]
+fn execute_plan_stop_pre_set_moves_nothing() {
+    let env = TestEnv::new();
+    fs::write(
+        env.downloads.join("facture_edf.pdf"),
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    fs::write(
+        env.downloads.join("facture_orange.pdf"),
+        minimal_pdf("Facture orange electricite montant TTC 90,00 EUR"),
+    )
+    .unwrap();
+    fs::write(env.downloads.join("photo.docx"), JPEG).unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let selected: Vec<PathBuf> = plan.moves.iter().map(|m| m.source.clone()).collect();
+    assert_eq!(selected.len(), 3, "{:?}", plan.moves);
+
+    // Jeton déjà arrêté avant l'appel : rien ne bouge, rien n'est journalisé.
+    let stop: StopToken = Arc::new(AtomicBool::new(true));
+    let mut events = Vec::new();
+    let report = execute_plan(&env.ctx(), &plan, &selected, &stop, &mut |ev| {
+        events.push(ev)
+    });
+
+    assert!(report.stopped);
+    assert!(report.moved_ids.is_empty());
+    assert_eq!(report.not_processed.len(), 3);
+    assert!(
+        events.iter().all(|e| !matches!(e, JobEvent::Decision(_))),
+        "aucune décision émise pour un fichier non traité"
+    );
+    assert!(env.downloads.join("facture_edf.pdf").exists());
+    assert!(env.downloads.join("facture_orange.pdf").exists());
+    assert!(env.downloads.join("photo.docx").exists());
+    assert!(!env.downloads.join("ColdSort").exists());
+}
+
+#[test]
+fn execute_plan_stop_after_first_file_leaves_rest_untouched() {
+    let env = TestEnv::new();
+    fs::write(
+        env.downloads.join("facture_edf.pdf"),
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    fs::write(
+        env.downloads.join("facture_orange.pdf"),
+        minimal_pdf("Facture orange electricite montant TTC 90,00 EUR"),
+    )
+    .unwrap();
+    fs::write(env.downloads.join("photo.docx"), JPEG).unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let selected: Vec<PathBuf> = plan.moves.iter().map(|m| m.source.clone()).collect();
+    assert_eq!(selected.len(), 3, "{:?}", plan.moves);
+
+    // Le récepteur d'événements demande l'arrêt dès la première progression
+    // (done >= 1) : le premier fichier peut partir, les suivants restent
+    // intacts et non journalisés.
+    let stop: StopToken = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let mut events = Vec::new();
+    let report = execute_plan(&env.ctx(), &plan, &selected, &stop, &mut |ev| {
+        if let JobEvent::Progress { done, .. } = &ev {
+            if *done >= 1 {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+        events.push(ev);
+    });
+
+    assert!(report.stopped);
+    assert_eq!(report.moved_ids.len(), 1);
+    assert_eq!(report.not_processed.len(), 2);
+    let all = env.history.all().unwrap();
+    let moved: Vec<_> = all.iter().filter(|e| e.status == Status::Moved).collect();
+    assert_eq!(
+        moved.len(),
+        1,
+        "un seul déplacement journalisé pour un seul fichier traité"
+    );
+    let remaining: Vec<&str> = ["facture_edf.pdf", "facture_orange.pdf", "photo.docx"]
+        .iter()
+        .copied()
+        .filter(|n| env.downloads.join(n).exists())
+        .collect();
+    assert_eq!(
+        remaining.len(),
+        2,
+        "deux fichiers restent en place : {remaining:?}"
+    );
+}
+
+#[test]
+fn undo_report_lists_failure_reason() {
+    let env = TestEnv::new();
+    fs::write(
+        env.downloads.join("facture_edf.pdf"),
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap()
+        .clone();
+
+    let (report, _events) = execute_selected(&env, &plan, &[m.source.clone()]);
+    assert_eq!(report.moved_ids.len(), 1);
+    let id = report.moved_ids[0];
+
+    // La destination disparaît : l'annulation échoue et le dit, fichier par fichier.
+    fs::remove_file(&m.destination).unwrap();
+    let undo = undo_entries(&env.ctx(), &[id]);
+    assert_eq!(undo.restored, 0);
+    assert_eq!(undo.failed, 1);
+    assert_eq!(undo.failures.len(), 1);
+    assert!(
+        undo.failures[0].1.contains("absent"),
+        "{}",
+        undo.failures[0].1
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn execute_plan_locked_source_moves_nothing() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let env = TestEnv::new();
+    fs::write(
+        env.downloads.join("facture_edf.pdf"),
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    fs::write(
+        env.downloads.join("facture_orange.pdf"),
+        minimal_pdf("Facture orange electricite montant TTC 90,00 EUR"),
+    )
+    .unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap()
+        .clone();
+    let m_orange = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_orange.pdf"))
+        .unwrap()
+        .clone();
+
+    // Handle ouvert en lecture seule partagée : le contrôle de verrou (ouverture
+    // read+write) échoue → le fichier est ignoré, l'autre part normalement.
+    let _handle = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1) // FILE_SHARE_READ uniquement
+        .open(&m.source)
+        .unwrap();
+
+    let (report, events) = execute_selected(&env, &plan, &[m.source, m_orange.source.clone()]);
+    assert_eq!(report.ignored.len(), 1, "{:?}", report.errors);
+    assert!(
+        report.ignored[0].reason.contains("verrouillé"),
+        "{}",
+        report.ignored[0].reason
+    );
+    assert_eq!(report.moved_ids.len(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, JobEvent::Decision(_)))
+            .count(),
+        1
+    );
+    assert!(
+        env.downloads.join("facture_edf.pdf").exists(),
+        "le fichier verrouillé reste en place"
+    );
+    assert!(!m.destination.exists());
+    assert!(m_orange.destination.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn execute_plan_move_failure_goes_to_errors() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let env = TestEnv::new();
+    fs::write(
+        env.downloads.join("facture_edf.pdf"),
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    fs::write(
+        env.downloads.join("facture_orange.pdf"),
+        minimal_pdf("Facture orange electricite montant TTC 90,00 EUR"),
+    )
+    .unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap()
+        .clone();
+    let m_orange = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_orange.pdf"))
+        .unwrap()
+        .clone();
+
+    // Ouverture en lecture+écriture SANS partage de suppression : le contrôle de
+    // verrou passe, mais le renommage (qui demande l'accès en suppression)
+    // échoue → l'échec part dans `errors`, sans décision, source intacte.
+    let _handle = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(3) // FILE_SHARE_READ | FILE_SHARE_WRITE, pas DELETE
+        .open(&m.source)
+        .unwrap();
+
+    let (report, events) = execute_selected(&env, &plan, &[m.source, m_orange.source.clone()]);
+    assert_eq!(report.errors.len(), 1, "{:?}", report.ignored);
+    assert!(
+        report.errors[0].reason.contains("au moment du déplacement"),
+        "{}",
+        report.errors[0].reason
+    );
+    assert_eq!(report.moved_ids.len(), 1);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, JobEvent::Decision(_)))
+            .count(),
+        1
+    );
+    assert!(
+        env.downloads.join("facture_edf.pdf").exists(),
+        "le fichier en échec reste en place"
+    );
+    assert!(!m.destination.exists());
+    assert!(m_orange.destination.exists());
+}
+
+#[test]
+fn undo_never_attempts_ghost_entry_id_zero() {
+    let env = TestEnv::new();
+    let before = env.history.all().unwrap().len();
+
+    // Entrée fantôme (id 0, « déplacé mais non journalisé ») : jamais tentée,
+    // refusée explicitement, sans toucher l'historique.
+    let undo = undo_entries(&env.ctx(), &[0]);
+    assert_eq!(undo.restored, 0);
+    assert_eq!(undo.failed, 1);
+    assert_eq!(undo.failures.len(), 1);
+    assert!(
+        undo.failures[0].1.contains("non journalisé"),
+        "{}",
+        undo.failures[0].1
+    );
+    assert_eq!(env.history.all().unwrap().len(), before);
+}
+
+#[test]
+fn run_job_stop_between_files_counts_remaining_ignored() {
+    let env = TestEnv::new();
+    fs::write(
+        env.downloads.join("facture_edf.pdf"),
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    fs::write(
+        env.downloads.join("facture_orange.pdf"),
+        minimal_pdf("Facture orange electricite montant TTC 90,00 EUR"),
+    )
+    .unwrap();
+
+    // Jeton déjà arrêté : la passe réelle ne touche rien, les restants sont
+    // décomptés ignorés sans entrée d'historique ni décision.
+    let stop: StopToken = Arc::new(AtomicBool::new(true));
+    let mut events = Vec::new();
+    let summary = run_job(&env.ctx(), JobMode::Sort, &stop, &mut |ev| events.push(ev));
+
+    assert!(summary.stopped);
+    assert_eq!(summary.total, 2);
+    assert_eq!(summary.moved, 0);
+    assert_eq!(summary.ignored, 2);
+    assert!(
+        events.iter().all(|e| !matches!(e, JobEvent::Decision(_))),
+        "aucune décision pour un fichier non traité"
+    );
+    assert!(env.downloads.join("facture_edf.pdf").exists());
+    assert!(env.downloads.join("facture_orange.pdf").exists());
+    let all = env.history.all().unwrap();
+    assert!(
+        all.iter().all(|e| e.status != Status::Moved),
+        "aucune entrée fabriquée pour un fichier non traité"
+    );
 }
 
 #[test]
@@ -230,7 +786,7 @@ fn doublon_visuel_non_identique_detecte() {
     base.save(env.downloads.join("base.png")).unwrap();
     similar.save(env.downloads.join("proche.png")).unwrap();
 
-    let summary = run_job(&env.ctx(None), JobMode::Sort, &mut |_| {});
+    let summary = run_job(&env.ctx(), JobMode::Sort, &no_stop(), &mut |_| {});
     assert_eq!(summary.moved, 1);
     assert_eq!(summary.duplicates, 1);
     let all = env.history.all().unwrap();
@@ -262,7 +818,7 @@ fn tri_reel_renomme_sans_ecraser_detecte_doublon_et_annule() {
     fs::create_dir_all(&factures_dir).unwrap();
     fs::write(factures_dir.join("facture_edf.pdf"), b"ancien contenu").unwrap();
 
-    let summary = run_job(&env.ctx(None), JobMode::Sort, &mut |_| {});
+    let summary = run_job(&env.ctx(), JobMode::Sort, &no_stop(), &mut |_| {});
     assert_eq!(
         summary.moved, 3,
         "facture renommée + photo.docx=image + archive"
@@ -304,7 +860,7 @@ fn tri_reel_renomme_sans_ecraser_detecte_doublon_et_annule() {
     assert!(s.freed_bytes > 0);
 
     // Annulation du fichier renommé : il revient à son emplacement d'origine.
-    let report = undo_entries(&env.ctx(None), &[facture.id]);
+    let report = undo_entries(&env.ctx(), &[facture.id]);
     assert_eq!(report.restored, 1);
     assert_eq!(report.failed, 0);
     assert!(env.downloads.join("facture_edf.pdf").exists());
@@ -316,7 +872,7 @@ fn tri_reel_renomme_sans_ecraser_detecte_doublon_et_annule() {
     assert_eq!(env.history.stats().unwrap().moved, 2);
 
     // Une deuxième annulation de la même entrée échoue proprement.
-    let report2 = undo_entries(&env.ctx(None), &[facture.id]);
+    let report2 = undo_entries(&env.ctx(), &[facture.id]);
     assert_eq!(report2.restored, 0);
     assert_eq!(report2.failed, 1);
 }
@@ -337,7 +893,7 @@ fn regle_explicite_prioritaire_sur_les_dossiers_par_defaut() {
     )
     .unwrap();
 
-    run_job(&env.ctx(None), JobMode::Simulate, &mut |_| {});
+    run_job(&env.ctx(), JobMode::Simulate, &no_stop(), &mut |_| {});
     let e = &env.history.all().unwrap()[0];
     assert_eq!(e.method, Method::Rule);
     assert!(
@@ -364,7 +920,7 @@ fn repli_dossier_non_trie_et_document_sans_theme() {
         minimal_pdf("Document numerise sans mots cles reconnaissables"),
     )
     .unwrap();
-    let summary = run_job(&env.ctx(None), JobMode::Simulate, &mut |_| {});
+    let summary = run_job(&env.ctx(), JobMode::Simulate, &no_stop(), &mut |_| {});
     assert_eq!(summary.simulated, 2);
     let all = env.history.all().unwrap();
     for e in &all {
@@ -395,7 +951,7 @@ fn aucun_ecrasement_quand_renommage_desactive() {
     let images = env.downloads.join("ColdSort/Images");
     fs::create_dir_all(&images).unwrap();
     fs::write(images.join("photo.png"), b"original").unwrap();
-    let summary = run_job(&env.ctx(None), JobMode::Sort, &mut |_| {});
+    let summary = run_job(&env.ctx(), JobMode::Sort, &no_stop(), &mut |_| {});
     assert_eq!(summary.ignored, 1);
     assert_eq!(summary.moved, 0);
     assert!(env.downloads.join("photo.png").exists());
@@ -406,39 +962,142 @@ fn aucun_ecrasement_quand_renommage_desactive() {
 }
 
 #[test]
-fn ia_indisponible_retombe_sur_heuristique() {
-    let mut env = TestEnv::new();
-    env.settings.ai = AiSettings {
-        enabled: true,
-        endpoint: "http://127.0.0.1:1".into(),
-        model: "qwen2.5:1.5b".into(),
-        timeout_secs: 3,
+fn build_plan_resolves_final_destination_with_suffix() {
+    let env = TestEnv::new();
+    let path = env.downloads.join("facture_edf.pdf");
+    let size = {
+        let bytes = minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR");
+        fs::write(&path, &bytes).unwrap();
+        bytes.len() as u64
     };
+    // Destination occupée à l'avance : suffixe « (1) » résolu à l'analyse.
+    let factures_dir = env.downloads.join("ColdSort/Documents/Factures");
+    fs::create_dir_all(&factures_dir).unwrap();
+    fs::write(factures_dir.join("facture_edf.pdf"), b"ancien contenu").unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("facture_edf.pdf"))
+        .unwrap();
+    assert!(
+        m.destination
+            .to_string_lossy()
+            .replace('\\', "/")
+            .ends_with("ColdSort/Documents/Factures/facture_edf (1).pdf"),
+        "{}",
+        m.destination.display()
+    );
+    assert_eq!(m.fingerprint.0, size);
+    assert!(m.fingerprint.1 > 0, "mtime dans l'empreinte");
+}
+
+#[test]
+fn build_plan_includes_duplicate_left_in_place() {
+    let env = TestEnv::new();
+    let pdf = minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR");
+    fs::write(env.downloads.join("deja_range.pdf"), &pdf).unwrap();
+    let factures_dir = env.downloads.join("ColdSort/Documents/Factures");
+    fs::create_dir_all(&factures_dir).unwrap();
+    fs::write(factures_dir.join("deja_range.pdf"), &pdf).unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    assert!(plan
+        .moves
+        .iter()
+        .all(|m| !m.source.ends_with("deja_range.pdf")));
+    assert!(plan
+        .left_in_place
+        .iter()
+        .any(|l| l.category == LeftCategory::Duplicate && l.source.ends_with("deja_range.pdf")));
+}
+
+#[test]
+fn build_plan_fallback_marked_a_verifier() {
+    let env = TestEnv::new();
     fs::write(
-        env.downloads.join("scan_204.pdf"),
-        minimal_pdf("Document numerise sans mot cle"),
+        env.downloads.join("inconnu.pdf"),
+        minimal_pdf("Document numerise sans aucun theme reconnaissable"),
     )
     .unwrap();
-    let ai = OllamaClient::new(&env.settings.ai).unwrap();
-    let summary = {
-        let ctx = env.ctx(Some(&ai));
-        run_job(&ctx, JobMode::Simulate, &mut |_| {})
-    };
-    assert_eq!(summary.simulated, 1);
-    let e = &env.history.all().unwrap()[0];
-    assert_eq!(e.method, Method::Analysis);
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("inconnu.pdf"))
+        .unwrap();
+    assert!(m.a_verifier);
     assert!(
-        e.dest_path
+        m.destination
+            .to_string_lossy()
             .replace('\\', "/")
-            .ends_with("ColdSort/Documents/Divers/scan_204.pdf"),
+            .ends_with("ColdSort/Documents/Divers/inconnu.pdf"),
         "{}",
-        e.dest_path
+        m.destination.display()
+    );
+}
+
+#[test]
+fn ambiguous_document_falls_back_in_divers_without_ai() {
+    // PDF au texte vide/non décisif, réglages par défaut (aucune IA par construction).
+    let env = TestEnv::new();
+    fs::write(env.downloads.join("ambigu.pdf"), minimal_pdf("")).unwrap();
+
+    let plan = build_plan(&env.ctx(), &mut |_| {});
+    let m = plan
+        .moves
+        .iter()
+        .find(|m| m.source.ends_with("ambigu.pdf"))
+        .unwrap();
+    assert!(m.a_verifier);
+    assert!(
+        m.destination
+            .parent()
+            .map(|p| p.ends_with("Divers"))
+            .unwrap_or(false),
+        "{}",
+        m.destination.display()
+    );
+    // Jamais Method::Ai sur une décision neuve : le repli heuristique reste une analyse.
+    assert_eq!(m.method, Method::Analysis);
+    assert_ne!(m.method, Method::Ai);
+}
+
+#[test]
+fn structured_decision_facture_has_reason_and_proof() {
+    let env = TestEnv::new();
+    let path = env.downloads.join("facture_edf.pdf");
+    fs::write(
+        &path,
+        minimal_pdf("Facture EDF electricite montant TTC 128,40 EUR"),
+    )
+    .unwrap();
+    let detected = detect_path(&path).unwrap();
+    let text = extract_text(&path, &detected, DEFAULT_MAX_CHARS);
+    let theme = classify_document("facture_edf.pdf", text.as_deref().unwrap_or(""));
+    let size_bytes = fs::metadata(&path).unwrap().len();
+    let choice = plan_choice(
+        &env.settings,
+        &path,
+        &detected,
+        "facture_edf.pdf",
+        size_bytes,
+        text.as_deref(),
+        &theme,
     );
     assert!(
-        e.explanation.contains("IA indisponible"),
-        "{}",
-        e.explanation
+        choice.raison_fr.contains("Factures"),
+        "raison: {}",
+        choice.raison_fr
     );
+    assert!(choice
+        .preuves
+        .iter()
+        .any(|p| p.contains("EDF") || p.contains("facture") || p.contains("edf")));
+    assert!(!choice.a_verifier);
+    assert!(choice.explanation.contains("Factures")); // format historique préservé
 }
 
 #[test]
@@ -458,7 +1117,7 @@ fn fichiers_temporaires_ignores_et_dossier_source_absent() {
     assert!(!is_in_progress_name("facture.pdf"));
 
     env.settings.watched_folder = env.dir.join("Inexistant");
-    let summary = run_job(&env.ctx(None), JobMode::Sort, &mut |_| {});
+    let summary = run_job(&env.ctx(), JobMode::Sort, &no_stop(), &mut |_| {});
     assert!(summary.fatal.is_some());
 }
 
@@ -478,6 +1137,7 @@ fn worker_et_evenements() {
         env.log_path.clone(),
         JobMode::Simulate,
         Arc::new(Mutex::new(())),
+        no_stop(),
         tx,
     );
     let events: Vec<JobEvent> = rx.try_iter().collect();
@@ -499,4 +1159,420 @@ fn worker_et_evenements() {
     assert!(events
         .iter()
         .any(|e| matches!(e, JobEvent::JobFinished(s) if s.simulated == 1)));
+}
+
+fn detected_pdf() -> DetectedFile {
+    DetectedFile {
+        kind: FileKind::Document,
+        mime: "application/pdf".into(),
+        format: "pdf".into(),
+        detail: "signature PDF (%PDF-)".into(),
+        extension: "pdf".into(),
+        extension_mismatch: None,
+    }
+}
+
+fn theme_result(
+    folder: Option<&'static str>,
+    ambiguous: bool,
+    reasons: &[&str],
+    top_score: f32,
+) -> ThemeResult {
+    ThemeResult {
+        theme: None,
+        folder,
+        confidence: 0.0,
+        ambiguous,
+        reasons: reasons.iter().map(|r| r.to_string()).collect(),
+        top_score,
+    }
+}
+
+#[test]
+fn golden_explication_regle_explicite() {
+    let mut env = TestEnv::new();
+    let mut target = TargetFolder::new(
+        "Factures EDF",
+        env.downloads.join("ColdSort/Documents/EDF"),
+        FolderKind::Documents,
+    );
+    target.keywords = vec!["edf".into(), "électricité".into()];
+    env.settings.targets.push(target);
+
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("facture_edf.pdf"),
+        &detected_pdf(),
+        "facture_edf.pdf",
+        128_000,
+        None,
+        &theme_result(Some("Factures"), false, &["« facture »", "« edf »"], 5.0),
+    );
+    assert_eq!(
+        choice.dest_dir,
+        env.downloads.join("ColdSort/Documents/EDF")
+    );
+    assert_eq!(choice.method, Method::Rule);
+    assert_eq!(
+        choice.raison_fr,
+        "règle « Factures EDF » : mots-clés « edf », « électricité »"
+    );
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "règle explicite « Factures EDF » : mots-clés « edf », « électricité »".to_string(),
+            "type réel document (PDF)".to_string(),
+        ]
+    );
+    assert!(!choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "règle explicite « Factures EDF » : mots-clés « edf », « électricité » · type réel document (PDF)"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_explication_regle_explicite_sous_dossier() {
+    let mut env = TestEnv::new();
+    let mut target = TargetFolder::new(
+        "Factures EDF",
+        env.downloads.join("ColdSort/Documents/EDF"),
+        FolderKind::Documents,
+    );
+    target.keywords = vec!["edf".into()];
+    target.subfolders = true;
+    env.settings.targets.push(target);
+
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("facture_edf.pdf"),
+        &detected_pdf(),
+        "facture_edf.pdf",
+        128_000,
+        None,
+        &theme_result(Some("Factures"), false, &["« facture »", "« edf »"], 5.0),
+    );
+    assert_eq!(
+        choice.dest_dir,
+        env.downloads
+            .join("ColdSort/Documents/EDF")
+            .join("Factures")
+    );
+    assert_eq!(choice.method, Method::Rule);
+    assert_eq!(
+        choice.raison_fr,
+        "règle « Factures EDF » : mots-clés « edf »"
+    );
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "règle explicite « Factures EDF » : mots-clés « edf »".to_string(),
+            "type réel document (PDF)".to_string(),
+            "sous-dossier « Factures » (thème « Factures » détecté (« facture », « edf » ; score 5.0))"
+                .to_string(),
+        ]
+    );
+    assert!(!choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "règle explicite « Factures EDF » : mots-clés « edf » · type réel document (PDF) · sous-dossier « Factures » (thème « Factures » détecté (« facture », « edf » ; score 5.0))"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_explication_theme_document() {
+    let env = TestEnv::new();
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("facture_edf_janvier_2026.pdf"),
+        &detected_pdf(),
+        "facture_edf_janvier_2026.pdf",
+        184_320,
+        Some("Facture EDF électricité montant TTC"),
+        &theme_result(
+            Some("Factures"),
+            false,
+            &["« facture »", "« edf »", "« électricité »"],
+            5.0,
+        ),
+    );
+    assert_eq!(
+        choice.dest_dir,
+        env.downloads.join("ColdSort/Documents/Factures")
+    );
+    assert_eq!(choice.method, Method::Analysis);
+    assert_eq!(choice.raison_fr, "le texte parle de Factures → Documents");
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "type réel document (PDF)".to_string(),
+            "extension .pdf correspondant au dossier « Documents »".to_string(),
+            "sous-dossier « Factures » : thème « Factures » détecté (« facture », « edf », « électricité » ; score 5.0)"
+                .to_string(),
+        ]
+    );
+    assert!(!choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "type réel document (PDF) · extension .pdf correspondant au dossier « Documents » · sous-dossier « Factures » : thème « Factures » détecté (« facture », « edf », « électricité » ; score 5.0)"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_explication_theme_ambigu_dossier_divers() {
+    let env = TestEnv::new();
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("facture_contrat.pdf"),
+        &detected_pdf(),
+        "facture_contrat.pdf",
+        90_000,
+        None,
+        &theme_result(None, true, &["« facture »", "proche de « Contrats »"], 3.0),
+    );
+    assert_eq!(
+        choice.dest_dir,
+        env.downloads.join("ColdSort/Documents/Divers")
+    );
+    assert_eq!(choice.method, Method::Analysis);
+    assert_eq!(choice.raison_fr, "par nature document (PDF) → Documents");
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "type réel document (PDF)".to_string(),
+            "extension .pdf correspondant au dossier « Documents »".to_string(),
+            "thème non identifié (« facture », proche de « Contrats ») → sous-dossier « Divers »"
+                .to_string(),
+        ]
+    );
+    assert!(choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "type réel document (PDF) · extension .pdf correspondant au dossier « Documents » · thème non identifié (« facture », proche de « Contrats ») → sous-dossier « Divers »"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_explication_repli_divers() {
+    let mut env = TestEnv::new();
+    for target in env.settings.targets.iter_mut() {
+        if target.kind == FolderKind::Documents {
+            target.enabled = false;
+        }
+    }
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("inconnu.pdf"),
+        &detected_pdf(),
+        "inconnu.pdf",
+        42_000,
+        None,
+        &theme_result(None, true, &[], 0.0),
+    );
+    assert_eq!(choice.dest_dir, env.downloads.join("ColdSort/Divers"));
+    assert_eq!(choice.method, Method::Analysis);
+    assert_eq!(choice.raison_fr, "par nature document (PDF) → Divers");
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "type réel document (PDF)".to_string(),
+            "document sans thème fiable (aucun mot-clé reconnu)".to_string(),
+            "→ repli dans « Divers »".to_string(),
+        ]
+    );
+    assert!(choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "type réel document (PDF) · document sans thème fiable (aucun mot-clé reconnu) → repli dans « Divers »"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_explication_repli_non_trie() {
+    let mut env = TestEnv::new();
+    env.settings.fallback_mode = FallbackMode::Unsorted;
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("scan_204.pdf"),
+        &detected_pdf(),
+        "scan_204.pdf",
+        42_000,
+        None,
+        &theme_result(None, true, &[], 0.0),
+    );
+    assert_eq!(choice.dest_dir, env.settings.unsorted_folder);
+    assert_eq!(choice.method, Method::Analysis);
+    assert_eq!(
+        choice.raison_fr,
+        "par nature document (PDF) → dossier non trié"
+    );
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "type réel document (PDF)".to_string(),
+            "document sans thème fiable (aucun mot-clé reconnu)".to_string(),
+            "→ repli dans le dossier non trié".to_string(),
+        ]
+    );
+    assert!(choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "type réel document (PDF) · document sans thème fiable (aucun mot-clé reconnu) → repli dans le dossier non trié"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_explication_document_simple_sans_sous_dossier() {
+    let mut env = TestEnv::new();
+    for target in env.settings.targets.iter_mut() {
+        if target.kind == FolderKind::Documents {
+            target.subfolders = false;
+        }
+    }
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("facture_edf.pdf"),
+        &detected_pdf(),
+        "facture_edf.pdf",
+        128_000,
+        Some("Facture EDF électricité"),
+        &theme_result(Some("Factures"), false, &["« facture »", "« edf »"], 5.0),
+    );
+    assert_eq!(choice.dest_dir, env.downloads.join("ColdSort/Documents"));
+    assert_eq!(choice.method, Method::Analysis);
+    assert_eq!(choice.raison_fr, "par nature document (PDF) → Documents");
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "type réel document (PDF)".to_string(),
+            "extension .pdf correspondant au dossier « Documents »".to_string(),
+        ]
+    );
+    assert!(!choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "type réel document (PDF) · extension .pdf correspondant au dossier « Documents »"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_explication_media_simple() {
+    let env = TestEnv::new();
+    let detected = DetectedFile {
+        kind: FileKind::Image,
+        mime: "image/jpeg".into(),
+        format: "jpeg".into(),
+        detail: "signature JPEG (FF D8 FF)".into(),
+        extension: "jpg".into(),
+        extension_mismatch: None,
+    };
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("photo_vacances_2026.jpg"),
+        &detected,
+        "photo_vacances_2026.jpg",
+        4_200_000,
+        None,
+        &theme_result(None, false, &[], 0.0),
+    );
+    assert_eq!(choice.dest_dir, env.downloads.join("ColdSort/Images"));
+    assert_eq!(choice.method, Method::Analysis);
+    assert_eq!(choice.raison_fr, "par nature image (JPEG) → Images");
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "type réel image (JPEG)".to_string(),
+            "extension .jpg correspondant au dossier « Images »".to_string(),
+        ]
+    );
+    assert!(!choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "type réel image (JPEG) · extension .jpg correspondant au dossier « Images »"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_explication_extension_trompeuse() {
+    let env = TestEnv::new();
+    let detected = DetectedFile {
+        kind: FileKind::Image,
+        mime: "image/jpeg".into(),
+        format: "jpeg".into(),
+        detail: "signature JPEG (FF D8 FF)".into(),
+        extension: "docx".into(),
+        extension_mismatch: Some("extension .docx mais contenu réel image (JPEG)".into()),
+    };
+    let choice = plan_choice(
+        &env.settings,
+        Path::new("photo.docx"),
+        &detected,
+        "photo.docx",
+        4_200_000,
+        None,
+        &theme_result(None, false, &[], 0.0),
+    );
+    assert_eq!(choice.dest_dir, env.downloads.join("ColdSort/Images"));
+    assert_eq!(choice.method, Method::Analysis);
+    assert_eq!(choice.raison_fr, "par nature image (JPEG) → Images");
+    assert_eq!(
+        choice.preuves,
+        vec![
+            "type réel image (JPEG)".to_string(),
+            "aucune correspondance d'extension fiable, orienté par nature réelle vers « Images » (extension .docx mais contenu réel image (JPEG))"
+                .to_string(),
+        ]
+    );
+    assert!(!choice.a_verifier);
+    assert_eq!(
+        choice.explanation,
+        "type réel image (JPEG) · aucune correspondance d'extension fiable, orienté par nature réelle vers « Images » (extension .docx mais contenu réel image (JPEG))"
+    );
+    assert_eq!(choice.explanation, compose_choice_explanation(&choice));
+}
+
+#[test]
+fn golden_compose_choice_explanation_litteraux_historiques() {
+    let compose = |preuves: &[&str]| {
+        let choice = PlanChoice {
+            dest_dir: PathBuf::new(),
+            method: Method::Analysis,
+            raison_fr: String::new(),
+            preuves: preuves.iter().map(|p| p.to_string()).collect(),
+            a_verifier: false,
+            explanation: String::new(),
+        };
+        compose_choice_explanation(&choice)
+    };
+    assert_eq!(
+        compose(&[
+            "type réel document (PDF)",
+            "extension .pdf correspondant au dossier « Documents »",
+            "sous-dossier « Factures » : thème « Factures » détecté (« facture », « edf », « électricité » ; score 5.0)",
+        ]),
+        "type réel document (PDF) · extension .pdf correspondant au dossier « Documents » · sous-dossier « Factures » : thème « Factures » détecté (« facture », « edf », « électricité » ; score 5.0)"
+    );
+    assert_eq!(
+        compose(&[
+            "IA locale « qwen2.5:1.5b » : catégorie « Documents » (confiance 82 %) — document numérisé sans thème identifiable",
+            "type réel document (PDF)",
+        ]),
+        "IA locale « qwen2.5:1.5b » : catégorie « Documents » (confiance 82 %) — document numérisé sans thème identifiable · type réel document (PDF)"
+    );
+    assert_eq!(
+        compose(&[
+            "type réel document (PDF)",
+            "document sans thème fiable (aucun mot-clé reconnu)",
+            "→ repli dans « Divers »",
+        ]),
+        "type réel document (PDF) · document sans thème fiable (aucun mot-clé reconnu) → repli dans « Divers »"
+    );
 }

@@ -335,7 +335,7 @@ impl ColdSortApp {
                 ui.add_space(8.0);
                 ui::label(
                     ui,
-                    "Le fichier TOML remplace la configuration courante (dossiers, règles, IA, démarrage automatique).",
+                    "Le fichier TOML remplace la configuration courante (dossiers, règles, démarrage automatique).",
                     11.5,
                     ui::TEXT_SOFT,
                 );

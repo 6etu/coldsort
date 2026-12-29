@@ -1,16 +1,17 @@
 //! Exécution en arrière-plan : workers, annulation et surveillance continue.
 
-use super::run_paths;
 use super::*;
 use notify::{RecursiveMode, Watcher};
 
 /// Rapport d'annulation (un fichier ou un lot).
-
 #[derive(Clone, Debug, Default)]
 pub struct UndoReport {
     pub restored: usize,
     pub failed: usize,
-    pub messages: Vec<String>,
+    /// Échec par fichier : (nom du fichier, raison en français).
+    pub failures: Vec<(String, String)>,
+    /// Résumé lisible calculé à la fin (restauration/échecs).
+    pub message: String,
 }
 
 impl UndoReport {
@@ -28,35 +29,50 @@ impl UndoReport {
 pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
     let mut report = UndoReport::default();
     for &id in ids {
+        // Garantie : l'entrée fantôme « déplacé mais non journalisé » (id 0)
+        // n'est jamais tentée — il n'y a aucune trace à restaurer.
+        if id == 0 {
+            report.failed += 1;
+            report.failures.push((
+                "entrée #0".to_string(),
+                "déplacé mais non journalisé — rien à restaurer".to_string(),
+            ));
+            continue;
+        }
         let entry = match ctx.history.get(id) {
             Ok(Some(e)) => e,
             Ok(None) => {
                 report.failed += 1;
-                report.messages.push(format!("entrée #{id} introuvable"));
+                report.failures.push((
+                    format!("#{id}"),
+                    "entrée introuvable dans l'historique".to_string(),
+                ));
                 continue;
             }
             Err(e) => {
                 report.failed += 1;
-                report
-                    .messages
-                    .push(format!("lecture de l'entrée #{id} impossible : {e}"));
+                report.failures.push((
+                    format!("#{id}"),
+                    format!("lecture de l'entrée impossible : {e}"),
+                ));
                 continue;
             }
         };
+        let name = entry.file_name.clone();
         if !entry.is_undoable() {
             report.failed += 1;
-            report.messages.push(format!(
-                "« {} » n'est pas un déplacement annulable",
-                entry.file_name
+            report.failures.push((
+                name,
+                "l'entrée n'est pas un déplacement annulable".to_string(),
             ));
             continue;
         }
         let dest_path = PathBuf::from(&entry.dest_path);
         if !path_exists(&dest_path) {
             report.failed += 1;
-            report.messages.push(format!(
-                "fichier introuvable à la destination pour « {} » ({})",
-                entry.file_name, entry.dest_path
+            report.failures.push((
+                name.clone(),
+                format!("destination absente : {} n'existe plus", entry.dest_path),
             ));
             let _ = append_log(
                 ctx.log_path,
@@ -69,9 +85,10 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
         if !dir_exists(&source_dir) {
             if let Err(e) = fs::create_dir_all(api_path(&source_dir)) {
                 report.failed += 1;
-                report
-                    .messages
-                    .push(format!("recréation du dossier source impossible : {e}"));
+                report.failures.push((
+                    name.clone(),
+                    format!("recréation du dossier source impossible : {e}"),
+                ));
                 continue;
             }
         }
@@ -79,9 +96,9 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             Some(p) => p,
             None => {
                 report.failed += 1;
-                report.messages.push(format!(
-                    "aucun nom disponible pour restaurer « {} »",
-                    entry.file_name
+                report.failures.push((
+                    name.clone(),
+                    "aucun nom disponible pour restaurer (dossier source occupé)".to_string(),
                 ));
                 continue;
             }
@@ -92,11 +109,9 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             .unwrap_or(false);
         if let Err(e) = super::move_file(&api_path(&dest_path), &api_path(&restore_path)) {
             report.failed += 1;
-            let msg = format!(
-                "déplacement retour impossible pour « {} » : {e}",
-                entry.file_name
-            );
-            report.messages.push(msg);
+            report
+                .failures
+                .push((name.clone(), format!("déplacement retour impossible : {e}")));
             let _ = append_log(
                 ctx.log_path,
                 &entry,
@@ -106,8 +121,10 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
         }
         if let Err(e) = ctx.history.mark_undone(id) {
             report.failed += 1;
-            let msg = format!("fichier remis en place mais historique non mis à jour : {e}");
-            report.messages.push(msg);
+            report.failures.push((
+                name.clone(),
+                format!("fichier remis en place mais historique non mis à jour : {e}"),
+            ));
             let _ = append_log(ctx.log_path, &entry, "annulé (historique non mis à jour)");
             continue;
         }
@@ -123,12 +140,8 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
         };
         let _ = append_log(ctx.log_path, &undo_entry, "annulé");
         report.restored += 1;
-        report.messages.push(format!(
-            "« {} » restauré dans {}",
-            entry.file_name,
-            restore_path.display()
-        ));
     }
+    report.message = report.summary();
     report
 }
 
@@ -142,14 +155,6 @@ fn open_worker_history(db_path: &Path, tx: &Sender<JobEvent>) -> Option<History>
     }
 }
 
-fn worker_ai(settings: &Settings) -> Option<OllamaClient> {
-    if settings.ai.enabled {
-        OllamaClient::new(&settings.ai).ok()
-    } else {
-        None
-    }
-}
-
 /// Point d'entrée d'un job à la demande (thread de travail).
 pub fn worker_run_job(
     settings: Settings,
@@ -157,6 +162,7 @@ pub fn worker_run_job(
     log_path: PathBuf,
     mode: JobMode,
     job_lock: Arc<Mutex<()>>,
+    stop: StopToken,
     tx: Sender<JobEvent>,
 ) {
     let _guard = job_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -170,48 +176,107 @@ pub fn worker_run_job(
         let _ = tx.send(JobEvent::JobFinished(summary));
         return;
     };
-    let ai = worker_ai(&settings);
     let ctx = EngineCtx {
         settings: &settings,
         history: &history,
         log_path: &log_path,
-        ai: ai.as_ref(),
     };
-    run_job(&ctx, mode, &mut |ev| {
+    if mode == JobMode::Simulate {
+        let plan = build_plan(&ctx, &mut |ev| {
+            let _ = tx.send(ev);
+        });
+        let _ = tx.send(JobEvent::PlanReady(plan));
+        return;
+    }
+    run_job(&ctx, mode, &stop, &mut |ev| {
         let _ = tx.send(ev);
     });
 }
 
-/// Point d'entrée d'exécution d'une sélection de plan (thread de travail).
-pub fn worker_run_paths(
+/// Point d'entrée d'exécution d'une sélection du plan gelé (thread de travail).
+pub fn worker_execute_plan(
     settings: Settings,
     db_path: PathBuf,
     log_path: PathBuf,
-    paths: Vec<PathBuf>,
+    plan: FrozenPlan,
+    selected: Vec<PathBuf>,
     job_lock: Arc<Mutex<()>>,
     tx: Sender<JobEvent>,
 ) {
     let _guard = job_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut summary = JobSummary {
+        mode: Some(JobMode::Sort),
+        total: selected.len(),
+        ..Default::default()
+    };
     let Some(history) = open_worker_history(&db_path, &tx) else {
-        let mut summary = JobSummary {
+        let mut fatal_summary = JobSummary {
             mode: Some(JobMode::Sort),
             fatal: Some("historique indisponible".into()),
             ..Default::default()
         };
-        summary.pending_after = count_pending(&settings);
-        let _ = tx.send(JobEvent::JobFinished(summary));
+        fatal_summary.pending_after = count_pending(&settings);
+        let _ = tx.send(JobEvent::JobFinished(fatal_summary));
         return;
     };
-    let ai = worker_ai(&settings);
     let ctx = EngineCtx {
         settings: &settings,
         history: &history,
         log_path: &log_path,
-        ai: ai.as_ref(),
     };
-    run_paths(&ctx, &paths, &mut |ev| {
+    let _ = tx.send(JobEvent::JobStarted {
+        mode: JobMode::Sort,
+        total: selected.len(),
+    });
+    let stop: StopToken = Arc::new(AtomicBool::new(false));
+    let report = execute_plan(&ctx, &plan, &selected, &stop, &mut |ev| {
         let _ = tx.send(ev);
     });
+    let _ = tx.send(JobEvent::Pending(count_pending(&settings)));
+    summary.moved = report.moved_ids.len();
+    summary.bytes_freed = report.bytes_freed;
+    summary.ignored = report.ignored.len() + report.not_processed.len();
+    summary.errors = report.errors.len();
+    summary.stopped = report.stopped;
+    summary.fatal = report.fatal.clone();
+    summary.pending_after = count_pending(&settings);
+    if summary.fatal.is_none() {
+        let reasons: Vec<String> = report
+            .ignored
+            .iter()
+            .chain(report.errors.iter())
+            .take(3)
+            .map(|u| {
+                let name = u
+                    .source
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| u.source.display().to_string());
+                format!("« {name} » : {}", u.reason)
+            })
+            .collect();
+        if !reasons.is_empty() {
+            let extra = report.ignored.len() + report.errors.len() - reasons.len();
+            let suffix = if extra > 0 {
+                format!(" (+ {extra} autre(s))")
+            } else {
+                String::new()
+            };
+            let _ = tx.send(JobEvent::Notice(format!(
+                "{} · {} fichier(s) laissé(s) en place{suffix}",
+                if report.stopped {
+                    "tri arrêté"
+                } else {
+                    "tri terminé"
+                },
+                report.ignored.len() + report.errors.len(),
+            )));
+            for r in reasons {
+                let _ = tx.send(JobEvent::Notice(r));
+            }
+        }
+    }
+    let _ = tx.send(JobEvent::JobFinished(summary));
 }
 
 /// Point d'entrée d'une annulation (seul ou en lot) dans un thread de travail.
@@ -227,6 +292,7 @@ pub fn worker_undo(
         let _ = tx.send(JobEvent::UndoFinished {
             restored: 0,
             failed: ids.len(),
+            failures: Vec::new(),
             message: "historique indisponible".into(),
         });
         return;
@@ -237,7 +303,6 @@ pub fn worker_undo(
             settings: &settings,
             history: &history,
             log_path: &log_path,
-            ai: None,
         };
         undo_entries(&ctx, &ids)
     };
@@ -245,7 +310,8 @@ pub fn worker_undo(
     let _ = tx.send(JobEvent::UndoFinished {
         restored: report.restored,
         failed: report.failed,
-        message: report.summary(),
+        failures: report.failures,
+        message: report.message,
     });
 }
 
@@ -335,12 +401,10 @@ pub fn run_watcher(
             } else {
                 JobMode::Sort
             };
-            let ai = worker_ai(&s);
             let ctx = EngineCtx {
                 settings: &s,
                 history: &history,
                 log_path: &log_path,
-                ai: ai.as_ref(),
             };
             let mut pass_seen_hashes: HashMap<String, String> = HashMap::new();
             for (path, fp) in eligible {
@@ -368,7 +432,7 @@ pub fn run_watcher(
                     if effective_mode == JobMode::Sort && !path_exists(&path) {
                         FileOutcome::Gone
                     } else {
-                        process_file(&ctx, &path, effective_mode, &mut pass_seen_hashes)
+                        process_file(&ctx, &path, effective_mode, &mut pass_seen_hashes, None)
                     }
                 };
                 match outcome {

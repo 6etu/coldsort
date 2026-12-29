@@ -3,15 +3,14 @@
 use crate::config::{default_data_dir, FallbackMode, FolderKind, Settings, TargetFolder};
 use crate::demo::seed_demo;
 use crate::engine::{
-    count_pending, run_watcher, summary_message, worker_run_job, worker_run_paths, worker_undo,
-    Fingerprint, JobEvent, JobMode,
+    count_pending, run_watcher, summary_message, worker_execute_plan, worker_run_job, worker_undo,
+    Fingerprint, FrozenPlan, JobEvent, JobMode,
 };
 use crate::history::{export_csv, export_json, History, HistoryEntry};
 use crate::model::{
     format_bytes_fr, format_count_fr, format_int_fr, normalize_text, now_compact_string,
     tail_components, truncate_chars, Method, Stats, Status,
 };
-use crate::ollama::{OllamaClient, SUGGESTED_MODELS};
 use crate::ui::{self, BtnKind, CheckState};
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Area, CentralPanel, Color32, ComboBox, Context, Event, FontId,
@@ -341,6 +340,8 @@ pub struct ColdSortApp {
     preview_selected: HashSet<i64>,
     preview_open: bool,
     plan_in_progress: bool,
+    /// Plan gelé construit par la dernière simulation (source de vérité de l'exécution).
+    frozen_plan: Option<FrozenPlan>,
     sim_decisions: Vec<HistoryEntry>,
     config_import_open: bool,
     config_import_path: String,
@@ -362,10 +363,6 @@ pub struct ColdSortApp {
     picker: Option<FolderPicker>,
     target_editor: Option<TargetEditor>,
     target_delete_confirm: Option<usize>,
-    ai_testing: bool,
-    ai_probe_message: Option<String>,
-    ai_probe_ok: Option<bool>,
-    ai_models: Vec<String>,
 
     confirm_sort: bool,
     clear_history_confirm: bool,
@@ -480,6 +477,7 @@ impl ColdSortApp {
             preview_selected: HashSet::new(),
             preview_open: false,
             plan_in_progress: false,
+            frozen_plan: None,
             sim_decisions: Vec::new(),
             config_import_open: false,
             config_import_path: String::new(),
@@ -500,10 +498,6 @@ impl ColdSortApp {
             picker: None,
             target_editor: None,
             target_delete_confirm: None,
-            ai_testing: false,
-            ai_probe_message: None,
-            ai_probe_ok: None,
-            ai_models: Vec::new(),
             confirm_sort: false,
             clear_history_confirm: false,
             tray: if screenshot.is_none() {
@@ -776,6 +770,7 @@ impl ColdSortApp {
                     self.plan_in_progress = false;
                     self.preview_entries.clear();
                     self.preview_selected.clear();
+                    self.frozen_plan = None;
                 } else if had_job && summary.mode == Some(JobMode::Simulate) {
                     self.preview_entries = std::mem::take(&mut self.sim_decisions);
                     self.preview_selected = self.preview_entries.iter().map(|e| e.id).collect();
@@ -784,6 +779,7 @@ impl ColdSortApp {
                     self.preview_entries.clear();
                     self.preview_selected.clear();
                     self.preview_open = false;
+                    self.frozen_plan = None;
                 }
                 self.history_dirty = true;
                 if !self.demo {
@@ -806,6 +802,8 @@ impl ColdSortApp {
                 restored,
                 failed,
                 message,
+                // Le détail par fichier (failures) sera présenté au lot 4.
+                ..
             } => {
                 self.undo_running = false;
                 self.history_dirty = true;
@@ -822,19 +820,8 @@ impl ColdSortApp {
                 self.toast(message, kind);
             }
             JobEvent::Notice(msg) => self.toast(msg, ToastKind::Warn),
-            JobEvent::AiProbed(result) => {
-                self.ai_testing = false;
-                match result {
-                    Ok(probe) => {
-                        self.ai_models = probe.models;
-                        self.ai_probe_message = Some(probe.message);
-                        self.ai_probe_ok = Some(probe.selected_available);
-                    }
-                    Err(e) => {
-                        self.ai_probe_message = Some(e);
-                        self.ai_probe_ok = Some(false);
-                    }
-                }
+            JobEvent::PlanReady(plan) => {
+                self.frozen_plan = Some(plan);
             }
         }
     }
@@ -851,6 +838,7 @@ impl ColdSortApp {
             self.toast("une opération est déjà en cours", ToastKind::Info);
             return;
         }
+        self.frozen_plan = None;
         if mode == JobMode::Simulate {
             self.sim_decisions.clear();
             self.preview_open = false;
@@ -871,10 +859,13 @@ impl ColdSortApp {
         let log_path = self.log_path.clone();
         let job_lock = self.job_lock.clone();
         let tx = self.tx.clone();
+        // Jeton d'arrêt neuf pour chaque job manuel (un bouton d'arrêt pourra
+        // l'activer dans une prochaine itération d'interface).
+        let stop: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
         let _ = thread::Builder::new()
             .name("coldsort-job".into())
             .spawn(move || {
-                worker_run_job(settings, db_path, log_path, mode, job_lock, tx);
+                worker_run_job(settings, db_path, log_path, mode, job_lock, stop, tx);
             });
     }
 
@@ -957,6 +948,13 @@ impl ColdSortApp {
         if paths.is_empty() {
             return;
         }
+        let Some(plan) = self.frozen_plan.clone() else {
+            self.toast(
+                "plan de tri indisponible — relancez l'analyse avant d'exécuter",
+                ToastKind::Warn,
+            );
+            return;
+        };
         self.plan_in_progress = true;
         self.preview_open = false;
         let total = paths.len();
@@ -975,31 +973,7 @@ impl ColdSortApp {
         let _ = thread::Builder::new()
             .name("coldsort-plan".into())
             .spawn(move || {
-                worker_run_paths(settings, db_path, log_path, paths, job_lock, tx);
-            });
-    }
-
-    fn start_ai_probe(&mut self) {
-        if self.ai_testing {
-            return;
-        }
-        if !self.settings.ai.enabled {
-            self.toast(
-                "activez l'IA locale pour tester la connexion",
-                ToastKind::Info,
-            );
-            return;
-        }
-        let ai = self.settings.ai.clone();
-        let tx = self.tx.clone();
-        self.ai_testing = true;
-        self.ai_probe_message = None;
-        self.ai_probe_ok = None;
-        let _ = thread::Builder::new()
-            .name("coldsort-ai-probe".into())
-            .spawn(move || {
-                let result = OllamaClient::new(&ai).and_then(|c| c.probe());
-                let _ = tx.send(JobEvent::AiProbed(result));
+                worker_execute_plan(settings, db_path, log_path, plan, paths, job_lock, tx);
             });
     }
 

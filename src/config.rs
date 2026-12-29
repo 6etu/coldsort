@@ -263,7 +263,8 @@ impl FallbackMode {
     }
 }
 
-/// Paramètres de l'IA locale (Ollama). Désactivée par défaut, aucun envoi cloud.
+/// Anciens paramètres de l'IA locale (Ollama). Conservés pour la compatibilité
+/// TOML : lus et ignorés, aucune IA n'est appelée (spec §6.6).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AiSettings {
@@ -404,7 +405,6 @@ impl Settings {
         let mut s = Self::default_for(PathBuf::from("C:/Users/Teo/Downloads"));
         s.continuous_watch = true;
         s.simulation_default = true;
-        s.ai.enabled = false;
         s
     }
 
@@ -494,14 +494,6 @@ impl Settings {
         self.targets
             .iter()
             .find(|t| t.enabled && t.kind == FolderKind::Divers)
-    }
-
-    /// Liste des noms de dossiers cibles utilisables par l'IA pour une nature donnée.
-    pub fn ai_candidates(&self, kind: FileKind) -> Vec<&TargetFolder> {
-        self.targets
-            .iter()
-            .filter(|t| t.enabled && t.accepts(kind) && !t.name.trim().is_empty())
-            .collect()
     }
 }
 

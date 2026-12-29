@@ -57,7 +57,7 @@ jobs:
           git push -f origin "refs/tags/$tag"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" target/release/coldsort.exe target/release/coldsort-windows-x64.zip target/release/coldsort.exe.sha256 --clobber
-            gh release edit "$tag" --title "ColdSort $tag (Windows x64)" --notes "Version compilée pour Windows 10/11 (64 bits), autonome sans installation (CRT statique). Lancez coldsort.exe. IA locale optionnelle via Ollama (qwen2.5:1.5b)."
+            gh release edit "$tag" --title "ColdSort $tag (Windows x64)" --notes "Version compilée pour Windows 10/11 (64 bits), autonome sans installation (CRT statique). Lancez coldsort.exe."
           else
-            gh release create "$tag" target/release/coldsort.exe target/release/coldsort-windows-x64.zip target/release/coldsort.exe.sha256 --title "ColdSort $tag (Windows x64)" --notes "Version compilée pour Windows 10/11 (64 bits), autonome sans installation (CRT statique). Lancez coldsort.exe. IA locale optionnelle via Ollama (qwen2.5:1.5b)."
+            gh release create "$tag" target/release/coldsort.exe target/release/coldsort-windows-x64.zip target/release/coldsort.exe.sha256 --title "ColdSort $tag (Windows x64)" --notes "Version compilée pour Windows 10/11 (64 bits), autonome sans installation (CRT statique). Lancez coldsort.exe."
           fi

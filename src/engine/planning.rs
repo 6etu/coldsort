@@ -1,4 +1,4 @@
-//! Choix de destination : règles explicites, IA locale, heuristiques et repli.
+//! Choix de destination : règles explicites, heuristiques et repli.
 
 use super::*;
 
@@ -66,20 +66,49 @@ fn fmt_mb(v: f64) -> String {
     }
 }
 
-fn count_other_image_targets(settings: &Settings) -> usize {
-    settings
-        .targets
-        .iter()
-        .filter(|t| {
-            t.enabled && t.kind == FolderKind::Images && !t.name.eq_ignore_ascii_case("Images")
-        })
-        .count()
+/// Compose le texte journalisé historique à partir des preuves d'un choix.
+///
+/// Les segments de `preuves` sont les fragments de l'ancienne explication,
+/// dans l'ordre d'origine : ils sont joints par « · », sauf un segment de
+/// repli (« → … ») joint par une simple espace. Le résultat est identique,
+/// octet pour octet, aux anciennes chaînes construites dans chaque branche.
+pub(super) fn compose_choice_explanation(choice: &PlanChoice) -> String {
+    let mut out = String::new();
+    for (i, preuve) in choice.preuves.iter().enumerate() {
+        if i > 0 {
+            out.push_str(if preuve.starts_with("→ ") {
+                " "
+            } else {
+                " · "
+            });
+        }
+        out.push_str(preuve);
+    }
+    out
+}
+
+fn build_choice(
+    dest_dir: PathBuf,
+    method: Method,
+    raison_fr: String,
+    preuves: Vec<String>,
+    a_verifier: bool,
+) -> PlanChoice {
+    let mut choice = PlanChoice {
+        dest_dir,
+        method,
+        raison_fr,
+        preuves,
+        a_verifier,
+        explanation: String::new(),
+    };
+    choice.explanation = compose_choice_explanation(&choice);
+    choice
 }
 
 pub(super) fn plan_choice(
     settings: &Settings,
-    ai: Option<&OllamaClient>,
-    path: &Path,
+    _path: &Path,
     detected: &DetectedFile,
     file_name: &str,
     size_bytes: u64,
@@ -99,25 +128,27 @@ pub(super) fn plan_choice(
             && t.matches_conditions(ext, &detected.mime, size_mb, &raw_haystack)
     }) {
         let mut dest = target.path.clone();
-        let mut sub_note = String::new();
+        let criteria = explicit_criteria_text(target);
+        let mut preuves = vec![
+            format!("règle explicite « {} » : {}", target.name, criteria),
+            format!("type réel {type_label}"),
+        ];
         if target.subfolders && target.kind == FolderKind::Documents {
             if let Some(folder) = theme.folder {
                 dest.push(folder);
-                sub_note = format!(" · sous-dossier « {folder} » ({})", theme.explanation());
+                preuves.push(format!(
+                    "sous-dossier « {folder} » ({})",
+                    theme.explanation()
+                ));
             }
         }
-        let explanation = format!(
-            "règle explicite « {} » : {} · type réel {}{}",
-            target.name,
-            explicit_criteria_text(target),
-            type_label,
-            sub_note
+        return build_choice(
+            dest,
+            Method::Rule,
+            format!("règle « {} » : {}", target.name, criteria),
+            preuves,
+            false,
         );
-        return PlanChoice {
-            dest_dir: dest,
-            method: Method::Rule,
-            explanation,
-        };
     }
 
     // Correspondance générique : dossier compatible avec la nature réelle, puis extension.
@@ -140,177 +171,104 @@ pub(super) fn plan_choice(
     };
     let generic = generic_match.or(generic_by_kind);
 
-    // 5) L'IA locale n'est appelée que si le résultat est réellement ambigu.
-    let mut ai_failure: Option<String> = None;
-    let ambiguous = match kind {
-        FileKind::Document => theme.ambiguous || generic.is_none(),
-        FileKind::Other => true,
-        FileKind::Image => generic.is_none() || count_other_image_targets(settings) > 0,
-        _ => generic.is_none(),
-    };
-
-    if ambiguous {
-        if let Some(client) = ai {
-            let categories: Vec<&TargetFolder> = settings
-                .ai_candidates(kind)
-                .into_iter()
-                .filter(|t| {
-                    t.kind != FolderKind::Divers || settings.fallback_mode == FallbackMode::Divers
-                })
-                .collect();
-            if !categories.is_empty() {
-                let req = AiClassifyRequest {
-                    filename: file_name.to_string(),
-                    extension: ext.to_string(),
-                    real_kind: type_label.clone(),
-                    mime: detected.mime.clone(),
-                    text_excerpt: text.unwrap_or("").chars().take(1400).collect(),
-                    categories: categories
-                        .iter()
-                        .map(|t| (t.name.clone(), t.kind.label_fr().to_string()))
-                        .collect(),
-                    image_png_base64: if kind == FileKind::Image {
-                        make_thumbnail_base64(path)
-                    } else {
-                        None
-                    },
-                };
-                match client.classify(&req) {
-                    Ok(decision) => {
-                        let wanted = normalize_text(&decision.category);
-                        if let Some(target) = categories.iter().find(|t| {
-                            normalize_text(&t.name) == wanted
-                                || t.name.eq_ignore_ascii_case(decision.category.trim())
-                        }) {
-                            let conf =
-                                (decision.confidence * 100.0).round().clamp(0.0, 100.0) as i32;
-                            let mut explanation = format!(
-                                "IA locale « {} » : catégorie « {} » (confiance {} %)",
-                                client.model(),
-                                target.name,
-                                conf
-                            );
-                            if !decision.reason.is_empty() {
-                                explanation.push_str(&format!(" — {}", decision.reason));
-                            }
-                            explanation.push_str(&format!(" · type réel {type_label}"));
-                            return PlanChoice {
-                                dest_dir: target.path.clone(),
-                                method: Method::Ai,
-                                explanation,
-                            };
-                        }
-                        ai_failure = Some(format!(
-                            "réponse IA hors liste (« {} »)",
-                            crate::model::truncate_chars(decision.category.trim(), 40)
-                        ));
-                    }
-                    Err(e) => {
-                        ai_failure = Some(format!(
-                            "IA indisponible ({})",
-                            crate::model::truncate_chars(&e, 110)
-                        ));
-                    }
-                }
-            }
-        }
-    }
-
-    let prefix = match &ai_failure {
-        Some(f) => format!("{f} → heuristique : "),
-        None => String::new(),
+    // 5) Aucune IA : un cas ambigu suit directement l'heuristique puis le repli.
+    // Premier segment historique : type réel.
+    let first = format!("type réel {type_label}");
+    let theme_reasons = if theme.reasons.is_empty() {
+        "aucun mot-clé reconnu".to_string()
+    } else {
+        theme.reasons.join(", ")
     };
 
     // 6) Heuristique de contenu / nature réelle.
     if let Some(target) = generic {
         let mut dest = target.path.clone();
         let matched_by_ext = generic_match.is_some();
-        let mut explanation = format!("{prefix}type réel {type_label} · ");
-
-        if matched_by_ext {
+        let mut preuves = vec![first];
+        let mut ext_part = if matched_by_ext {
             if ext.is_empty() {
-                explanation.push_str(&format!(
+                format!(
                     "sans extension, dossier « {} » accepte ce type",
                     target.name
-                ));
+                )
             } else {
-                explanation.push_str(&format!(
+                format!(
                     "extension .{ext} correspondant au dossier « {} »",
                     target.name
-                ));
+                )
             }
         } else {
-            explanation.push_str(&format!(
+            format!(
                 "aucune correspondance d'extension fiable, orienté par nature réelle vers « {} »",
                 target.name
-            ));
-        }
+            )
+        };
         if let Some(mismatch) = &detected.extension_mismatch {
-            explanation.push_str(&format!(" ({mismatch})"));
+            ext_part.push_str(&format!(" ({mismatch})"));
         }
+        preuves.push(ext_part);
 
+        let mut raison_fr = format!("par nature {type_label} → {}", target.name);
+        let mut a_verifier = false;
         if target.subfolders && target.kind == FolderKind::Documents {
             if let Some(folder) = theme.folder {
                 dest.push(folder);
-                explanation.push_str(&format!(
-                    " · sous-dossier « {folder} » : {}",
+                preuves.push(format!(
+                    "sous-dossier « {folder} » : {}",
                     theme.explanation()
                 ));
+                raison_fr = format!("le texte parle de {folder} → {}", target.name);
+                a_verifier = theme.ambiguous;
             } else if theme.ambiguous && settings.fallback_mode == FallbackMode::Unsorted {
                 // Aucun thème fiable et repli configuré vers le dossier non trié.
-                let base = format!(
-                    "{prefix}type réel {type_label} · document sans thème fiable ({})",
-                    if theme.reasons.is_empty() {
-                        "aucun mot-clé reconnu".to_string()
-                    } else {
-                        theme.reasons.join(", ")
-                    }
-                );
-                return fallback_choice(settings, &base);
+                let preuves = vec![
+                    preuves[0].clone(),
+                    format!("document sans thème fiable ({theme_reasons})"),
+                ];
+                return fallback_choice(settings, &type_label, preuves);
             } else {
                 dest.push("Divers");
-                explanation.push_str(&format!(
-                    " · thème non identifié ({}) → sous-dossier « Divers »",
-                    if theme.reasons.is_empty() {
-                        "aucun mot-clé reconnu".to_string()
-                    } else {
-                        theme.reasons.join(", ")
-                    }
+                preuves.push(format!(
+                    "thème non identifié ({theme_reasons}) → sous-dossier « Divers »"
                 ));
+                a_verifier = true;
             }
         }
-        return PlanChoice {
-            dest_dir: dest,
-            method: Method::Analysis,
-            explanation,
-        };
+        return build_choice(dest, Method::Analysis, raison_fr, preuves, a_verifier);
     }
 
     // 7) Repli : dossier « Divers » ou dossier non trié, selon la configuration.
-    let base = match kind {
-        FileKind::Document => format!(
-            "{prefix}type réel {type_label} · document sans thème fiable ({})",
-            if theme.reasons.is_empty() { "aucun mot-clé reconnu".to_string() } else { theme.reasons.join(", ") }
-        ),
-        FileKind::Other => format!("{prefix}type réel {type_label} · aucune règle ni correspondance pour ce contenu"),
-        _ => format!("{prefix}type réel {type_label} · aucun dossier cible activé n'accepte ce type de contenu"),
+    let second = match kind {
+        FileKind::Document => format!("document sans thème fiable ({theme_reasons})"),
+        FileKind::Other => "aucune règle ni correspondance pour ce contenu".to_string(),
+        _ => "aucun dossier cible activé n'accepte ce type de contenu".to_string(),
     };
-    fallback_choice(settings, &base)
+    fallback_choice(settings, &type_label, vec![first, second])
 }
 
-pub(super) fn fallback_choice(settings: &Settings, base: &str) -> PlanChoice {
+pub(super) fn fallback_choice(
+    settings: &Settings,
+    type_label: &str,
+    mut preuves: Vec<String>,
+) -> PlanChoice {
     if settings.fallback_mode == FallbackMode::Divers {
         if let Some(divers) = settings.divers_target() {
-            return PlanChoice {
-                dest_dir: divers.path.clone(),
-                method: Method::Analysis,
-                explanation: format!("{base} → repli dans « {} »", divers.name),
-            };
+            preuves.push(format!("→ repli dans « {} »", divers.name));
+            return build_choice(
+                divers.path.clone(),
+                Method::Analysis,
+                format!("par nature {type_label} → {}", divers.name),
+                preuves,
+                true,
+            );
         }
     }
-    PlanChoice {
-        dest_dir: settings.unsorted_folder.clone(),
-        method: Method::Analysis,
-        explanation: format!("{base} → repli dans le dossier non trié"),
-    }
+    preuves.push("→ repli dans le dossier non trié".to_string());
+    build_choice(
+        settings.unsorted_folder.clone(),
+        Method::Analysis,
+        format!("par nature {type_label} → dossier non trié"),
+        preuves,
+        true,
+    )
 }

@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>coldsort — moodboard refonte structurelle</title>
+<style>
+  :root{
+    --bg:#0a0a0a; --panel:#0e0e0e; --card:#0d0d0d; --input:#070707;
+    --border:#2a2a2a; --border-soft:#1c1c1c; --row:#151515;
+    --text:#e8e8e8; --soft:#b0b0b0; --muted:#7a7a7a; --muted2:#545454;
+    --accent:#ebebeb; --bright:#ffffff;
+  }
+  *{box-sizing:border-box}
+  html{background:#000}
+  body{
+    margin:0 auto; width:min(1320px,100%); background:var(--bg); color:var(--text);
+    font-family:"Cascadia Mono",Consolas,"Lucida Console",monospace;
+    font-size:13px; line-height:1.5; padding:28px 36px 60px;
+  }
+  .small{font-size:11px} .tiny{font-size:10.5px}
+  .muted{color:var(--muted)} .muted2{color:var(--muted2)} .soft{color:var(--soft)}
+  .boardhead{display:flex; justify-content:space-between; align-items:baseline; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:8px}
+  .boardhead .logo{font-size:22px}
+  .boardhead .logo b{font-weight:400}
+  h1{font-size:26px; font-weight:400; margin:18px 0 2px}
+  h2{font-size:15px; font-weight:400; margin:44px 0 10px}
+  h2 .hash{color:var(--muted2); margin-right:8px}
+  .secnote{color:var(--muted); font-size:11.5px; margin:0 0 14px; max-width:880px}
+  .row{display:flex; gap:16px}
+  .panel{background:var(--panel); border:1px solid var(--border-soft); padding:16px}
+  .panel.outer{border-color:var(--border)}
+  /* palette */
+  .swatches{display:flex; gap:0; border:1px solid var(--border-soft)}
+  .sw{flex:1; min-width:0; padding:10px 10px 26px; border-right:1px solid var(--border-soft); min-height:86px}
+  .sw .name{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .row>*{min-width:0}
+  .sw:last-child{border-right:0}
+  .sw .name{font-size:11px}
+  .sw .hex{font-size:10px; color:var(--muted)}
+  /* components */
+  .btn{display:inline-block; padding:7px 14px; font-size:12px; border-radius:2px; margin:4px 6px 4px 0}
+  .btn.primary{background:var(--accent); color:var(--bg)}
+  .btn.secondary{border:1px solid var(--border); color:var(--soft)}
+  .btn.ghost{color:var(--muted)}
+  .chip{display:inline-block; border:1px solid var(--border-soft); padding:1px 7px; font-size:10px; border-radius:2px; color:var(--soft); margin-right:4px}
+  .tog{display:inline-block; width:34px; height:18px; border-radius:2px; vertical-align:middle; position:relative; margin:0 6px}
+  .tog.on{background:var(--accent)}
+  .tog.off{border:1px solid #4a4a4a}
+  .tog::after{content:""; position:absolute; top:5px; width:8px; height:8px; background:var(--bg)}
+  .tog.on::after{right:5px}
+  .tog.off::after{left:5px; background:var(--muted)}
+  .box{display:inline-block; width:15px; height:15px; border:1px solid var(--muted); border-radius:2px; vertical-align:-2px; margin-right:8px; text-align:center; line-height:13px; font-size:11px}
+  .box.checked{background:var(--text); border-color:var(--text); color:var(--bg)}
+  .box.off{opacity:.45}
+  .tag{color:var(--text)}
+  /* forbidden example */
+  .dont{position:relative; overflow:hidden}
+  .dont .bad{
+    background:linear-gradient(120deg,#3b2d8f,#7c3aed 55%,#0ea5e9); color:#fff;
+    border-radius:20px; padding:18px 20px; font-family:Verdana,sans-serif; font-size:14px;
+  }
+  .dont .bad b{font-size:17px}
+  .dont .x{position:absolute; inset:0; pointer-events:none}
+  .dont .x::before,.dont .x::after{content:""; position:absolute; left:-4%; right:-4%; top:50%; height:2px; background:var(--bright)}
+  .dont .x::before{transform:rotate(-4deg)} .dont .x::after{transform:rotate(4deg)}
+  .verdict{margin-top:8px; color:var(--text)}
+  /* app mock windows */
+  .win{background:var(--bg); border:1px solid var(--border); margin-top:6px}
+  .winhead{display:flex; align-items:center; height:52px; border-bottom:1px solid var(--border); padding:0 20px}
+  .winhead .brand{font-size:18px}
+  .winhead .brand .gt{color:var(--muted); margin-right:8px}
+  .winhead .brand .sub{font-size:11px; color:var(--muted); margin-left:8px}
+  .nav{margin-left:auto; display:flex}
+  .nav span{padding:16px 14px 13px; color:var(--muted); font-size:12.5px}
+  .nav span.active{color:var(--text); background:#101010; box-shadow:inset 0 -2px 0 var(--accent)}
+  .winbody{padding:20px 28px 24px}
+  .wintitle{font-size:24px}
+  .winsub{font-size:11.5px; color:var(--muted); margin-top:2px}
+  .banner{border:1px solid var(--border-soft); padding:12px 16px; margin-top:16px; display:flex; align-items:center}
+  .banner .mode{font-size:16px}
+  .banner .desc{font-size:11px; color:var(--muted)}
+  .banner .controls{margin-left:auto; font-size:11.5px; color:var(--soft); white-space:nowrap}
+  .counters{display:flex; border-top:1px solid var(--border-soft); border-bottom:1px solid var(--border-soft); margin-top:16px; padding:14px 0}
+  .counter{flex:1; padding-right:16px}
+  .counter .lab{font-size:11px; color:var(--muted)}
+  .counter .num{font-size:24px; margin:2px 0}
+  .counter .hint{font-size:10.5px; color:var(--muted2)}
+  .counter .action{font-size:10.5px; color:var(--text); text-decoration:underline; text-underline-offset:3px}
+  .cols{display:flex; gap:16px; margin-top:16px}
+  .fileline{display:flex; gap:12px; padding:9px 0; border-top:1px solid var(--border-soft); align-items:baseline}
+  .fileline .fname{width:340px; flex:none}
+  .fileline .why{color:var(--muted); font-size:11.5px}
+  .sect{font-size:11px; color:var(--soft); margin:18px 0 4px}
+  .sect .hash{color:var(--muted2); margin-right:6px}
+  .group{margin-top:14px}
+  .grouphead{display:flex; align-items:center; font-size:12.5px; border-top:1px solid var(--border-soft); padding-top:12px}
+  .grouphead .count{margin-left:auto; color:var(--muted); font-size:11px}
+  .planfoot{position:relative; border:1px solid var(--border); background:var(--panel); padding:12px 16px; margin-top:20px; display:flex; align-items:center}
+  .planfoot .btn.primary{margin:0 0 0 auto; padding:10px 18px}
+  .mini{flex:1}
+  .mini .winbody{padding:16px 18px 18px}
+  .mini .wintitle{font-size:19px}
+  .badge{display:inline-block; background:var(--accent); color:var(--bg); padding:0 6px; font-size:10.5px; margin-right:8px}
+  .warn{font-size:11px; color:var(--soft); border:1px solid var(--border-soft); padding:8px 10px; margin-top:10px}
+  .checklist{border:1px solid var(--border); padding:18px 20px}
+  .checklist div{padding:7px 0; border-top:1px solid var(--border-soft); font-size:12.5px}
+  .checklist div:first-child{border-top:0}
+  .foot{margin-top:34px; color:var(--muted2); font-size:11px; display:flex; justify-content:space-between; border-top:1px solid var(--border-soft); padding-top:10px}
+  .strike{text-decoration:line-through; text-decoration-thickness:1px}
+</style>
+</head>
+<body>
+
+<div class="boardhead">
+  <div class="logo"><span class="muted">&gt;</span> <b>coldsort</b> <span class="muted small">/ moodboard — à valider</span></div>
+  <div class="muted small" style="white-space:nowrap">refonte structurelle · monochrome conservé</div>
+</div>
+
+<h2><span class="hash">#</span>1 — l'adn à garder tel quel (src/ui.rs)</h2>
+<p class="secnote">Les valeurs réelles de l'app actuelle. La refonte ne change pas cette palette — elle la rend plus lisible. Coins nets (0–2px), zéro ombre, zéro couleur, monospace partout, minuscules en navigation.</p>
+<div class="swatches">
+  <div class="sw" style="background:#0a0a0a"><div class="name">bg</div><div class="hex">#0a0a0a</div></div>
+  <div class="sw" style="background:#0e0e0e"><div class="name">panel</div><div class="hex">#0e0e0e</div></div>
+  <div class="sw" style="background:#0d0d0d"><div class="name">card</div><div class="hex">#0d0d0d</div></div>
+  <div class="sw" style="background:#070707"><div class="name">input</div><div class="hex">#070707</div></div>
+  <div class="sw" style="background:#1c1c1c"><div class="name">b. douce</div><div class="hex">#1c1c1c</div></div>
+  <div class="sw" style="background:#2a2a2a"><div class="name">bordure</div><div class="hex">#2a2a2a</div></div>
+  <div class="sw" style="background:#7a7a7a"><div class="name">muted</div><div class="hex">#7a7a7a</div></div>
+  <div class="sw" style="background:#e8e8e8;color:#0a0a0a"><div class="name">texte</div><div class="hex">#e8e8e8</div></div>
+  <div class="sw" style="background:#ebebeb;color:#0a0a0a"><div class="name">accent</div><div class="hex">#ebebeb</div></div>
+</div>
+
+<div class="row" style="margin-top:16px">
+  <div class="panel outer" style="flex:1.4">
+    <div class="sect" style="margin-top:0"><span class="hash">#</span>composants réels, réutilisés partout</div>
+    <div><span class="btn primary">Trier maintenant</span><span class="btn secondary">Analyser maintenant</span><span class="btn ghost">tout voir →</span></div>
+    <div style="margin-top:10px"><span class="chip">analyse</span><span class="chip">règle</span><span class="chip">simulé</span><span class="chip">déplacé</span></div>
+    <div style="margin-top:12px" class="small soft">surveillance auto <span class="tog on"></span> simulation <span class="tog on"></span> <span class="box checked">✓</span>déplacer <span class="box off"></span>à vérifier</div>
+    <div style="margin-top:12px"><span class="tag">[simulation]</span> <span class="muted small">— aucun fichier n'est déplacé, chaque décision est journalisée et annulable</span></div>
+    <div class="small muted" style="margin-top:8px">local · 100 % rust · aucune donnée envoyée sur internet</div>
+  </div>
+  <div class="panel dont" style="flex:1">
+    <div class="sect" style="margin-top:0"><span class="hash">#</span>ce qu'on refuse — l'ai slop</div>
+    <div class="bad">✨ <b>Bienvenue 👋</b><br>Reprenez le contrôle de vos téléchargements !<br><span style="font-size:12px;background:#fff;color:#111;border-radius:999px;padding:4px 12px;display:inline-block;margin-top:8px">Commencer →</span></div>
+    <div class="x"></div>
+    <div class="verdict small">dégradé violet · arrondi 20px · emoji · phrase marketing · aucun % de confiance bidon · aucune statistique décorative</div>
+  </div>
+</div>
+
+<h2 id="trier"><span class="hash">#</span>2 — écran « trier » (accueil) · dimanche, 10 secondes pour comprendre</h2>
+<p class="secnote">Le dashboard actuel, densifié : la conséquence de chaque interrupteur est écrite en permanence (plus de survol), « en attente » devient l'action évidente, et l'explication de chaque fichier est visible sans souris.</p>
+<div class="win">
+  <div class="winhead">
+    <div class="brand"><span class="gt">&gt;</span>coldsort<span class="sub">/ tri local des téléchargements</span></div>
+    <div class="nav"><span class="active">trier</span><span>règles</span><span>journal</span><span>réglages</span></div>
+  </div>
+  <div class="winbody">
+    <div style="display:flex;align-items:flex-start">
+      <div><div class="wintitle">trier</div><div class="winsub">dossier surveillé : C:/Users/Teo/Downloads · seuls les fichiers à sa racine sont triés</div></div>
+      <div style="margin-left:auto"><span class="btn secondary">Analyser maintenant</span><span class="btn primary">voir le plan (23) — à vérifier</span></div>
+    </div>
+    <div class="banner">
+      <div><div class="mode">[simulation]</div><div class="desc">rien ne sera déplacé · surveillance auto active : le prochain passage sera simulé</div></div>
+      <div class="controls">surveillance auto <span class="tog on"></span> simulation <span class="tog on"></span></div>
+    </div>
+    <div class="counters">
+      <div class="counter"><div class="lab">en attente</div><div class="num">12</div><div class="action">analyser maintenant →</div></div>
+      <div class="counter"><div class="lab">déplacés</div><div class="num">54</div><div class="hint">fichiers réellement triés</div></div>
+      <div class="counter"><div class="lab">décisions journalisées</div><div class="num">59</div><div class="hint">dans le journal</div></div>
+      <div class="counter"><div class="lab">erreurs</div><div class="num">2</div><div class="hint">à vérifier dans le journal</div></div>
+      <div class="counter"><div class="lab">volume trié</div><div class="num">3,15 Go</div><div class="hint">dégagé du dossier surveillé</div></div>
+    </div>
+    <div class="sect"><span class="hash">#</span>derniers fichiers — pourquoi ils sont là</div>
+    <div class="fileline"><span class="fname">facture_edf_janvier_2026.pdf</span><span class="chip">analyse</span><span class="why">parce que : le texte contient « facture », « EDF », « kWh » → Documents/Factures</span></div>
+    <div class="fileline"><span class="fname">notes_reunion_v2.docx</span><span class="chip">analyse</span><span class="why">parce que : document dont le contenu parle d'une réunion → Documents/Notes</span></div>
+    <div class="fileline"><span class="fname">photo_vacances.jpg</span><span class="chip">règle</span><span class="why">parce que : vraie nature image (octets JPEG), extension .jpg → Images</span></div>
+  </div>
+</div>
+
+<h2 id="plan"><span class="hash">#</span>3 — écran « plan » · le moment du tri, en pleine page (priorité n°1)</h2>
+<p class="secnote">Fini la modale sans résumé. Le plan est gelé avant exécution : ce que tu coches est exactement ce qui partira. Les cas sûrs sont cochés, les « à vérifier » sont décochés, doublons et erreurs restent en place sous tes yeux.</p>
+<div class="win">
+  <div class="winhead">
+    <div class="brand"><span class="gt">&gt;</span>coldsort<span class="sub">/ tri local des téléchargements</span></div>
+    <div class="nav"><span class="active">trier</span><span>règles</span><span>journal</span><span>réglages</span></div>
+  </div>
+  <div class="winbody">
+    <div class="wintitle">plan</div>
+    <div class="winsub">23 à déplacer · <span style="color:var(--text)">3 à vérifier</span> · 2 doublons laissés en place · 1 erreur · analyse du 29 déc. 18:31 · rien n'a bougé pour le moment</div>
+
+    <div class="group">
+      <div class="grouphead"><span class="box checked">✓</span>Documents/Factures<span class="count">2 fichiers · cochés</span></div>
+      <div class="fileline"><span class="fname">facture_edf_janvier_2026.pdf</span><span class="chip">analyse</span><span class="why">« facture », « EDF », « kWh » trouvés dans le texte → Documents/Factures · 84 Ko</span></div>
+      <div class="fileline"><span class="fname">recu_sncf_2026-11.pdf</span><span class="chip">analyse</span><span class="why">« reçu », montant et date dans le texte → Documents/Factures · 41 Ko</span></div>
+    </div>
+
+    <div class="group">
+      <div class="grouphead"><span class="box"></span>Images<span class="count">9 fichiers · cochés</span></div>
+      <div class="fileline"><span class="fname">capture_ecran_2026-12-16.png</span><span class="chip">règle</span><span class="why">image PNG (vérifié dans les octets) → Images · 1,2 Mo</span></div>
+    </div>
+
+    <div class="group">
+      <div class="grouphead"><span class="box"></span>Divers — à vérifier<span class="count" style="color:var(--text)">3 fichiers · décochés</span></div>
+      <div class="fileline"><span class="fname">document_scan_204.pdf</span><span class="chip">analyse</span><span class="why">aucun thème reconnu dans le texte → repli Divers. Coche seulement si tu sais ce que c'est.</span></div>
+      <div class="fileline"><span class="fname">archive_sans_nom.zip</span><span class="chip">analyse</span><span class="why">archive dont le contenu ne correspond à rien → repli Divers.</span></div>
+    </div>
+
+    <div class="group">
+      <div class="grouphead"><span class="box off"></span>Laissés en place<span class="count">3 fichiers · jamais déplacés ici</span></div>
+      <div class="fileline"><span class="fname">cv_teo_dupont.pdf</span><span class="chip">doublon</span><span class="why">déjà dans Documents/CV avec le même contenu — ColdSort ne supprime rien, il laisse.</span></div>
+      <div class="fileline"><span class="fname">telechargement_en_cours.crdownload</span><span class="chip">ignoré</span><span class="why">téléchargement en cours — réessaie après sa fin.</span></div>
+    </div>
+
+    <div class="planfoot">
+      <div class="small"><span class="tag">[simulation]</span> <span class="muted">exécuter ne déplace que les cases cochées — annulable ensuite en 1 clic</span></div>
+      <span class="btn primary">déplacer 21 fichiers</span>
+    </div>
+    <div class="tiny muted2" style="margin-top:8px">pendant la revue, la surveillance est en pause (« surveillance en pause — plan en cours » sur l'écran trier). Si un fichier change entre l'analyse et le clic, sa ligne passe en « ignoré » avec la raison — jamais une autre destination.</div>
+  </div>
+</div>
+
+<h2 id="suite"><span class="hash">#</span>4 — règles · journal · réglages (les trois autres écrans)</h2>
+<div class="row">
+  <div class="win mini">
+    <div class="winhead"><div class="brand" style="font-size:15px"><span class="gt">&gt;</span>coldsort</div><div class="nav"><span>trier</span><span class="active">règles</span><span>journal</span><span>réglages</span></div></div>
+    <div class="winbody">
+      <div class="wintitle">règles</div>
+      <div class="winsub">les dossiers cibles, dans l'ordre où ils sont testés</div>
+      <div style="margin-top:14px"><span class="badge">1</span>Documents <span class="chip">testée en premier</span><div class="tiny muted">pdf, docx… · verrou : documents uniquement</div></div>
+      <div style="margin-top:12px"><span class="badge">2</span>Images<div class="tiny muted">jpg, png… · verrou : images uniquement</div></div>
+      <div style="margin-top:12px"><span class="badge">3</span>Divers <span class="chip">repli</span><div class="tiny muted">si aucune catégorie ne correspond</div></div>
+      <div class="warn"><span class="tag">[attention]</span> « sous-dossiers par thème » n'agit que pour Documents — ici sans effet.</div>
+      <div class="warn"><span class="tag">[attention]</span> ajouter un critère restreint la règle (tous doivent correspondre).</div>
+      <div class="tiny muted" style="margin-top:10px">test sur le nom seul : « facture_edf.pdf » → irait dans Documents (règle 1). Le tri réel lit aussi le contenu.</div>
+    </div>
+  </div>
+  <div class="win mini">
+    <div class="winhead"><div class="brand" style="font-size:15px"><span class="gt">&gt;</span>coldsort</div><div class="nav"><span>trier</span><span>règles</span><span class="active">journal</span><span>réglages</span></div></div>
+    <div class="winbody">
+      <div class="wintitle">journal</div>
+      <div class="winsub">chaque déplacement est réversible</div>
+      <div class="sect"><span class="hash">#</span>pourquoi ce fichier est là</div>
+      <div class="small" style="margin-top:10px">facture_edf_janvier_2026.pdf</div>
+      <div class="tiny soft" style="margin-top:6px">« facture », « e-mail », « ED… » — extrait lu dans le document : facture d'électricité mensuelle, montant 84,20 €.<br><span class="muted">Downloads/facture_edf_janvier_2026.pdf → Documents/Factures/ · méthode : analyse · statut : déplacé · 29 déc. 18:32</span></div>
+      <div style="margin-top:12px"><span class="btn secondary">ouvrir la destination</span><span class="btn ghost">copier le chemin</span></div>
+      <div class="warn"><span class="tag">[ok]</span> annulation du lot : 21 remis, 0 échec.</div>
+      <div class="tiny muted" style="margin-top:10px">exporter le filtre actuel (59) en csv — dans %APPDATA%\ColdSort</div>
+    </div>
+  </div>
+  <div class="win mini">
+    <div class="winhead"><div class="brand" style="font-size:15px"><span class="gt">&gt;</span>coldsort</div><div class="nav"><span>trier</span><span>règles</span><span>journal</span><span class="active">réglages</span></div></div>
+    <div class="winbody">
+      <div class="wintitle">réglages</div>
+      <div class="winsub">enregistrés automatiquement dans config.toml</div>
+      <div class="small soft" style="margin-top:14px">simulation par défaut <span class="tog on"></span><div class="tiny muted">rien n'est déplacé tant qu'elle est active — ni par un clic, ni en surveillance</div></div>
+      <div class="small soft" style="margin-top:12px">surveillance auto <span class="tog on"></span><div class="tiny muted">les nouveaux fichiers stables sont traités toutes les 3 s</div></div>
+      <div class="small soft" style="margin-top:12px">détecter les doublons <span class="tog on"></span><div class="tiny muted">même contenu déjà rangé = fichier laissé en place, jamais supprimé</div></div>
+      <div class="warn"><span class="tag">[ok]</span> aucune ia, aucun modèle à installer, aucun envoi sur internet. tout est calculé sur cette machine.</div>
+      <div class="tiny muted" style="margin-top:10px">démarrage auto à l'ouverture de la session · dossiers cibles créés si absents</div>
+    </div>
+  </div>
+</div>
+
+<h2 id="decisions"><span class="hash">#</span>5 — ce que tu valides si tu valides</h2>
+<div class="checklist">
+  <div><span class="box checked">✓</span>même noir monochrome, mêmes coins nets, même « &gt; coldsort » — rien de SaaS, rien de violet</div>
+  <div><span class="box checked">✓</span>le plan est plein écran : résumé compté, groupes par destination, pourquoi en français clair, bouton « déplacer N fichiers »</div>
+  <div><span class="box checked">✓</span>ce que tu coches = ce qui partira, au nom exact près — le moteur ne re-planifie plus dans ton dos</div>
+  <div><span class="box checked">✓</span>ia locale retirée : rapide sur n'importe quel windows, cas ambigus décochés « à vérifier »</div>
+  <div><span class="box checked">✓</span>règles numérotées et expliquées, journal qui répond « pourquoi ce fichier est là », réglages sans jargon nu</div>
+  <div><span class="box"></span><span class="strike">dégradés, arrondis, emojis, « 82 % de confiance », cartes kpi lumineuses</span> — hors de ce projet</div>
+</div>
+
+<div class="foot">
+  <span>coldsort · moodboard de validation — maquettes, pas de captures de l'app refondue</span>
+  <span>design : docs/superpowers/specs/2026-12-29-coldsort-refonte-design.md</span>
+</div>
+
+</body>
+</html>

@@ -77,11 +77,7 @@ impl eframe::App for ColdSortApp {
         self.render_toast(ctx);
         self.handle_screenshot_request(ctx);
 
-        if self.screenshot.is_some()
-            || self.active_job.is_some()
-            || self.ai_testing
-            || self.config_dirty
-        {
+        if self.screenshot.is_some() || self.active_job.is_some() || self.config_dirty {
             ctx.request_repaint_after(Duration::from_millis(50));
         } else if self.toast.is_some() {
             ctx.request_repaint_after(Duration::from_millis(200));
