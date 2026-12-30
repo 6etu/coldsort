@@ -565,7 +565,12 @@ impl ColdSortApp {
                 app.toast(w, ToastKind::Warn);
             }
         }
-        if !app.demo {
+        if app.demo {
+            let plan = crate::demo::demo_plan(&app.settings);
+            app.frozen_plan = Some(plan);
+            app.plan_built_from = Some(app.settings.clone());
+            app.init_plan_selection();
+        } else {
             app.sync_runtime();
         }
         app

@@ -1,9 +1,12 @@
 //! Données de démonstration pour `--demo` et les captures d'écran.
 //! Aucune opération réelle n'est effectuée : tout vit dans un historique SQLite en mémoire.
 
+use crate::config::Settings;
+use crate::engine::{FrozenPlan, LeftCategory, LeftInPlace, PlannedMove};
 use crate::history::{History, NewEntry};
-use crate::model::{FileKind, Method, Status};
+use crate::model::{now_local_string, FileKind, Method, Status};
 use chrono::{Duration, Local};
+use std::path::PathBuf;
 
 struct DemoRow {
     minutes_ago: i64,
@@ -85,16 +88,6 @@ pub fn seed_demo(history: &History) -> Result<(), String> {
         size: 248_000_000,
     });
     rows.push(DemoRow {
-        minutes_ago: 41,
-        file_name: "document_scan_204.pdf".into(),
-        dest_rel: "Documents".into(),
-        method: Method::Ai,
-        status: Status::Moved,
-        explanation: "IA locale « qwen2.5:1.5b » : catégorie « Documents » (confiance 82 %) — document numérisé sans thème identifiable · type réel document (PDF)".into(),
-        kind: FileKind::Document,
-        size: 1_150_000,
-    });
-    rows.push(DemoRow {
         minutes_ago: 52,
         file_name: "cours_algo_chapitre3.pptx".into(),
         dest_rel: "Documents/Cours".into(),
@@ -152,7 +145,7 @@ pub fn seed_demo(history: &History) -> Result<(), String> {
         dest_rel: "Archives".into(),
         method: Method::Analysis,
         status: Status::Error,
-        explanation: "déplacement inter-disque impossible sans copie (aucune suppression automatique) : C:/Users/Teo/Downloads/gros_fichier.iso → D:/Sauvegardes/gros_fichier.iso · fichier laissé en place".into(),
+        explanation: "déplacement impossible : accès refusé au dossier cible (fichier laissé en place, aucun fichier supprimé)".into(),
         kind: FileKind::Archive,
         size: 3_400_000_000,
     });
@@ -285,4 +278,187 @@ fn stable_hash(s: &str) -> u64 {
         h = h.wrapping_mul(0x100000001b3);
     }
     h
+}
+
+/// Plan de démonstration complet (moves + doublons + ignorés + erreurs) pour l'écran
+/// plan, `--demo` et la capture `--screenshot plan`. Aucune opération disque.
+pub fn demo_plan(settings: &Settings) -> FrozenPlan {
+    let root = "C:/Users/Teo/Downloads/ColdSort";
+    let source_dir = "C:/Users/Teo/Downloads";
+    let mut moves: Vec<PlannedMove> = Vec::new();
+    let mut push_move = |file_name: &str,
+                         dest_rel: &str,
+                         method: Method,
+                         kind: FileKind,
+                         size: u64,
+                         raison_fr: &str,
+                         preuves: Vec<&str>,
+                         a_verifier: bool| {
+        moves.push(PlannedMove {
+            source: PathBuf::from(format!("{source_dir}/{file_name}")),
+            destination: PathBuf::from(format!("{root}/{dest_rel}/{file_name}")),
+            raison_fr: raison_fr.to_string(),
+            preuves: preuves.into_iter().map(String::from).collect(),
+            method,
+            kind,
+            size_bytes: size,
+            fingerprint: (size, 0),
+            content_hash: None,
+            a_verifier,
+            simulated_entry_id: 0,
+        });
+    };
+
+    push_move(
+        "facture_edf_janvier_2026.pdf",
+        "Documents/Factures",
+        Method::Analysis,
+        FileKind::Document,
+        184_320,
+        "Le texte parle de factures → Documents",
+        vec![
+            "type réel document (PDF)",
+            "extension .pdf correspondant au dossier « Documents »",
+            "sous-dossier « Factures » : thème « Factures » détecté (« facture », « edf », « électricité »)",
+        ],
+        false,
+    );
+    push_move(
+        "CV_Teo_Dupont.pdf",
+        "Documents/CV",
+        Method::Analysis,
+        FileKind::Document,
+        96_512,
+        "Le texte parle de CV → Documents",
+        vec![
+            "type réel document (PDF)",
+            "extension .pdf correspondant au dossier « Documents »",
+            "sous-dossier « CV » : thème « CV » détecté (« cv », « expérience professionnelle », « compétences »)",
+        ],
+        false,
+    );
+    push_move(
+        "capture_ecran_2026-12-16.png",
+        "Images",
+        Method::Rule,
+        FileKind::Image,
+        842_000,
+        "Règle « Images » : extension .png",
+        vec![
+            "règle explicite « Images » : extension .png",
+            "type réel image (PNG)",
+        ],
+        false,
+    );
+    push_move(
+        "notes_reunion_v2.docx",
+        "Documents/Notes",
+        Method::Analysis,
+        FileKind::Document,
+        48_200,
+        "Le texte parle de notes → Documents",
+        vec![
+            "type réel document (DOCX)",
+            "extension .docx correspondant au dossier « Documents »",
+            "sous-dossier « Notes » : thème « Notes » détecté (« notes », « compte rendu »)",
+        ],
+        false,
+    );
+    push_move(
+        "contrat_location_appartement.pdf",
+        "Documents/Contrats",
+        Method::Analysis,
+        FileKind::Document,
+        312_400,
+        "Le texte parle de contrats → Documents",
+        vec![
+            "type réel document (PDF)",
+            "extension .pdf correspondant au dossier « Documents »",
+            "sous-dossier « Contrats » : thème « Contrats » détecté (« contrat », « bail », « locataire »)",
+        ],
+        false,
+    );
+    push_move(
+        "cours_algo_chapitre3.pptx",
+        "Documents/Cours",
+        Method::Analysis,
+        FileKind::Document,
+        8_400_000,
+        "Le texte parle de cours → Documents",
+        vec![
+            "type réel document (PPTX)",
+            "extension .pptx correspondant au dossier « Documents »",
+            "sous-dossier « Cours » : thème « Cours » détecté (« cours », « chapitre », « exercices »)",
+        ],
+        false,
+    );
+    push_move(
+        "photo_vacances_2026.jpg",
+        "Images",
+        Method::Analysis,
+        FileKind::Image,
+        4_200_000,
+        "Par nature image → Images",
+        vec![
+            "type réel image (JPEG)",
+            "extension .jpg correspondant au dossier « Images »",
+        ],
+        false,
+    );
+    push_move(
+        "morceau_soir.mp3",
+        "Audio",
+        Method::Analysis,
+        FileKind::Audio,
+        7_500_000,
+        "Par nature audio → Audio",
+        vec![
+            "type réel audio (MP3)",
+            "extension .mp3 correspondant au dossier « Audio »",
+        ],
+        false,
+    );
+    push_move(
+        "ancien_document.pdf",
+        "Documents/Divers",
+        Method::Analysis,
+        FileKind::Document,
+        210_000,
+        "Par nature document → Documents · thème non identifié → sous-dossier « Divers »",
+        vec![
+            "type réel document (PDF)",
+            "extension .pdf correspondant au dossier « Documents »",
+            "thème non identifié (aucun mot-clé reconnu) → sous-dossier « Divers »",
+        ],
+        true,
+    );
+
+    let left_in_place = vec![
+        LeftInPlace {
+            source: PathBuf::from(format!(
+                "{source_dir}/photo_vacances_2026 (copie).jpg"
+            )),
+            category: LeftCategory::Duplicate,
+            raison_fr: format!(
+                "Doublon de {root}/Images/photo_vacances_2026.jpg (empreinte SHA-256 identique) — laissé en place, aucun fichier supprimé"
+            ),
+        },
+        LeftInPlace {
+            source: PathBuf::from(format!("{source_dir}/feuille_de_calcul.xlsx")),
+            category: LeftCategory::Skipped,
+            raison_fr: "Fichier verrouillé par un autre programme — nouvel essai plus tard".to_string(),
+        },
+        LeftInPlace {
+            source: PathBuf::from(format!("{source_dir}/gros_fichier.iso")),
+            category: LeftCategory::Error,
+            raison_fr: "Accès refusé au dossier cible — fichier laissé en place".to_string(),
+        },
+    ];
+
+    FrozenPlan {
+        created_at: now_local_string(),
+        watched_folder: settings.watched_folder.clone(),
+        moves,
+        left_in_place,
+    }
 }

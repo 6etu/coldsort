@@ -141,38 +141,49 @@ impl ColdSortApp {
                     "aucun fichier n'est déplacé tant que la simulation est active",
                 ),
                 (
-                    &mut self.settings.confirm_before_move,
-                    "confirmer avant déplacement",
-                    "demande une confirmation avant chaque tri réel",
+                    &mut self.settings.continuous_watch,
+                    "surveillance continue",
+                    "trie automatiquement les nouveaux fichiers stables",
                 ),
             );
             ui.add_space(5.0);
             row(
                 ui,
-                (
-                    &mut self.settings.continuous_watch,
-                    "surveillance continue",
-                    "trie automatiquement les nouveaux fichiers stables",
-                ),
                 (
                     &mut self.settings.rename_conflicts,
                     "renommer les conflits",
                     "ajoute « (1) », « (2) »… au lieu d'écraser",
                 ),
-            );
-            ui.add_space(5.0);
-            row(
-                ui,
                 (
                     &mut self.settings.detect_duplicates,
                     "détecter les doublons",
                     "compare les empreintes SHA-256 et ignore les copies",
                 ),
-                (
-                    &mut self.settings.create_missing_targets,
-                    "créer les dossiers manquants",
-                    "crée les dossiers cibles et sous-dossiers à la demande",
-                ),
+            );
+            ui.add_space(5.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.allocate_ui_with_layout(
+                    vec2(col_w, 22.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        if toggle_option(
+                            ui,
+                            &mut self.settings.create_missing_targets,
+                            "créer les dossiers manquants",
+                            "crée les dossiers cibles et sous-dossiers à la demande",
+                        ) {
+                            options_changed = true;
+                        }
+                    },
+                );
+            });
+            ui.add_space(4.0);
+            ui::label(
+                ui,
+                "La revue du plan est la confirmation : aucun tri réel n'a lieu sans elle (le réglage historique « confirmer avant déplacement » n'est plus utilisé).",
+                10.0,
+                ui::MUTED_2,
             );
             ui.add_space(8.0);
             ui::hsep(ui, ui.available_width());

@@ -20,5 +20,11 @@ jobs:
         run: cargo fmt --check
       - name: Build release
         run: cargo build --release
+      - name: Publier l'exécutable (artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: coldsort-exe
+          path: target/release/coldsort.exe
+          if-no-files-found: error
       - name: Tests bibliothèque
         run: cargo test --lib
