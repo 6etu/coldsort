@@ -198,4 +198,4 @@ Le cœur (`detector`, `extractor`, `classifier`, `engine`, `history`, `config`) 
 
 ---
 
-*coldsort 0.1.5 — rust · egui · local · aucune donnée envoyée sur internet.*
+*coldsort 0.1.6 — rust · egui · local · aucune donnée envoyée sur internet.*
