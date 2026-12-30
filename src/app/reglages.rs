@@ -113,12 +113,7 @@ impl ColdSortApp {
          -> bool {
             let changed = toggle_option(ui, value, label, hint);
             ui.add_space(2.0);
-            ui::label(
-                ui,
-                if *value { on_text } else { off_text },
-                10.0,
-                ui::MUTED_2,
-            );
+            ui::label(ui, if *value { on_text } else { off_text }, 10.0, ui::MUTED);
             ui.add_space(8.0);
             changed
         };
@@ -178,9 +173,9 @@ impl ColdSortApp {
             }
             ui::label(
                 ui,
-                "La revue du plan est la confirmation : aucun tri réel n'a lieu sans elle (le réglage historique « confirmer avant déplacement » n'est plus utilisé).",
+                "Le tri manuel passe toujours par la revue du plan ; la surveillance automatique, quand elle est active en réel durable, trie sans revue. Le réglage historique « confirmer avant déplacement » n'est plus utilisé.",
                 10.0,
-                ui::MUTED_2,
+                ui::MUTED,
             );
             ui.add_space(8.0);
             ui::hsep(ui, ui.available_width());
@@ -191,7 +186,7 @@ impl ColdSortApp {
                 ui,
                 "les fichiers qu'aucune règle ni dossier cible n'accepte suivent ce repli — ils sont marqués « à vérifier » dans le plan.",
                 10.0,
-                ui::MUTED_2,
+                ui::MUTED,
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -239,7 +234,7 @@ impl ColdSortApp {
                             self.settings.unsorted_folder.display()
                         ),
                         10.0,
-                        ui::MUTED_2,
+                        ui::MUTED,
                     );
                 }
             } else {
@@ -265,7 +260,7 @@ impl ColdSortApp {
                     ui,
                     "les fichiers sans règle vont dans ce dossier non trié, distinct des dossiers cibles.",
                     10.0,
-                    ui::MUTED_2,
+                    ui::MUTED,
                 );
             }
         });
@@ -318,7 +313,7 @@ impl ColdSortApp {
                         ui,
                         "la surveillance vérifie le dossier à cet intervalle (1 à 3600 s).",
                         10.0,
-                        ui::MUTED_2,
+                        ui::MUTED,
                     );
                 });
                 ui.vertical(|ui| {
@@ -338,7 +333,7 @@ impl ColdSortApp {
                         ui,
                         "un fichier n'est trié qu'après être resté inchangé pendant ce délai (0 à 120 s, 0 = immédiat).",
                         10.0,
-                        ui::MUTED_2,
+                        ui::MUTED,
                     );
                 });
             });
@@ -373,7 +368,7 @@ impl ColdSortApp {
                     self.settings.watch_interval_secs, self.settings.settle_secs
                 ),
                 10.0,
-                ui::MUTED_2,
+                ui::MUTED,
             );
         });
         if intervals_changed {
@@ -417,13 +412,9 @@ impl ColdSortApp {
                 );
                 if let Some(path) = &exe_path {
                     ui.add_space(2.0);
-                    ui::label(
-                        ui,
-                        truncate_chars(&format!("binaire : {}", path.display()), 10),
-                        10.0,
-                        ui::MUTED_2,
-                    )
-                    .on_hover_text(path.display().to_string());
+                    let bin = format!("binaire : {}", path.display());
+                    ui::label(ui, truncate_chars(&bin, 84), 10.0, ui::MUTED)
+                        .on_hover_text(path.display().to_string());
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -437,7 +428,7 @@ impl ColdSortApp {
                         ui,
                         "si le binaire a été déplacé ou remplacé",
                         10.0,
-                        ui::MUTED_2,
+                        ui::MUTED,
                     );
                 });
             } else {
@@ -452,7 +443,7 @@ impl ColdSortApp {
                     ui,
                     "activez cette option pour qu'il redémarre avec votre session.",
                     10.0,
-                    ui::MUTED_2,
+                    ui::MUTED,
                 );
             }
         });

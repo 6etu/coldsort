@@ -28,15 +28,12 @@ fn format_date_courte(ts: &str) -> String {
     format!("{day} {} {}:{}", MOIS_FR[month - 1], &t[0][..2], &t[1][..2])
 }
 
-/// Raison explicite d'annulation possible ou impossible, pour le détail d'une ligne.
+/// Raison explicite d'annulation possible ou impossible, pour le détails d'une ligne.
+/// Pour un déplacement annulable, on ne promet pas que la destination existe
+/// encore : l'annulation la revérifie et échoue proprement si le fichier a disparu.
 fn undo_reason(e: &HistoryEntry) -> String {
     if e.is_undoable() {
-        let dest_here = !e.dest_path.is_empty() && Path::new(&e.dest_path).exists();
-        if dest_here {
-            "annulation possible : le fichier sera remis à son emplacement d'origine (aucun écrasement)".to_string()
-        } else {
-            "annulation impossible : destination absente — le fichier n'est plus à l'emplacement attendu, l'annulation sera refusée".to_string()
-        }
+        "annulation possible : le fichier sera remis à son emplacement d'origine (aucun écrasement) — si sa destination a été déplacée ou supprimée hors ColdSort (fichier absent), l'annulation échouera proprement".to_string()
     } else if e.undone || e.status == Status::Undone {
         "annulation impossible : déjà annulé — le fichier a déjà été remis à son emplacement d'origine".to_string()
     } else {
@@ -117,10 +114,15 @@ fn render_history_detail(ui: &mut Ui, e: &HistoryEntry) -> DetailSignals {
             ui::label(ui, &format!("source : {source}"), 10.5, ui::TEXT_SOFT);
             ui::label(ui, &format!("destination : {dest}"), 10.5, ui::TEXT_SOFT);
             ui.add_space(4.0);
+            let status_label = if e.status == Status::Undone {
+                "déjà annulé"
+            } else {
+                e.status.label_fr()
+            };
             let mut meta = format!(
                 "méthode : {} · statut : {}",
                 e.method.label_fr(),
-                e.status.label_fr()
+                status_label
             );
             if !e.real_kind.is_empty() {
                 meta.push_str(&format!(
@@ -159,7 +161,7 @@ fn render_history_detail(ui: &mut Ui, e: &HistoryEntry) -> DetailSignals {
                     ui,
                     "le chemin copié est celui de destination",
                     10.0,
-                    ui::MUTED_2,
+                    ui::MUTED,
                 );
             });
         });
@@ -196,9 +198,10 @@ impl ColdSortApp {
         let mut toggle_expand: Option<i64> = None;
         let mut undo_id: Option<i64> = None;
         let mut copied_path_toast = false;
+        let mut load_more_clicked = false;
         let total_count = self.entries.len();
 
-        let filtered_at_top: Vec<HistoryEntry> = filter_entries(
+        let filtered: Vec<HistoryEntry> = filter_entries(
             &self.entries,
             &self.filter_text,
             self.filter_method,
@@ -207,27 +210,32 @@ impl ColdSortApp {
         .into_iter()
         .cloned()
         .collect();
-        let filtered_count = filtered_at_top.len();
+        let filtered_count = filtered.len();
         let filter_active = !self.filter_text.trim().is_empty()
             || self.filter_method.is_some()
             || self.filter_status.is_some();
-        let undoable_visible_at_top: Vec<i64> = filtered_at_top
+        let undoable_visible: Vec<i64> = filtered
             .iter()
             .filter(|e| e.is_undoable())
             .map(|e| e.id)
             .collect();
+        let selected_undoable: Vec<i64> = filtered
+            .iter()
+            .filter(|e| e.is_undoable() && self.selected.contains(&e.id))
+            .map(|e| e.id)
+            .collect();
         let export_csv_label = if filter_active {
-            format!("exporter la sélection filtrée ({filtered_count})")
+            format!("csv · résultats filtrés ({filtered_count})")
         } else {
-            format!("exporter tout l'historique ({total_count})")
+            format!("csv · tout l'historique ({total_count})")
         };
         let export_json_label = if filter_active {
-            format!("json · sélection filtrée ({filtered_count})")
+            format!("json · résultats filtrés ({filtered_count})")
         } else {
             format!("json · tout l'historique ({total_count})")
         };
         let export_hint = if filter_active {
-            "exporte la sélection filtrée telle qu'affichée (filtres appliqués)"
+            "exporte les résultats filtrés tels qu'affichés (filtres appliqués)"
         } else {
             "exporte tout l'historique tel qu'affiché"
         };
@@ -244,31 +252,34 @@ impl ColdSortApp {
                     ui::MUTED,
                 );
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let busy = self.active_job.is_some() || self.undo_running;
-                ui.add_enabled_ui(total_count > 0 && !busy, |ui| {
-                    if ui::button(ui, "effacer l'historique", BtnKind::Danger, 34.0)
-                        .on_hover_text("supprimer définitivement toutes les décisions")
-                        .clicked()
-                    {
-                        clear_history_clicked = true;
-                    }
-                });
-                ui.add_space(6.0);
-                if ui::button(ui, &export_json_label, BtnKind::Secondary, 34.0)
-                    .on_hover_text(format!("{export_hint} au format JSON"))
+        });
+        ui.add_space(8.0);
+        // Barre d'actions sur sa propre ligne : le sous-titre et les trois
+        // boutons ne se chevauchent plus à 1120 px.
+        ui.horizontal(|ui| {
+            let busy = self.active_job.is_some() || self.undo_running;
+            ui.add_enabled_ui(total_count > 0 && !busy, |ui| {
+                if ui::button(ui, "effacer l'historique", BtnKind::Danger, 34.0)
+                    .on_hover_text("supprimer définitivement toutes les décisions")
                     .clicked()
                 {
-                    export_json_clicked = true;
-                }
-                ui.add_space(6.0);
-                if ui::button(ui, &export_csv_label, BtnKind::Secondary, 34.0)
-                    .on_hover_text(format!("{export_hint} au format CSV"))
-                    .clicked()
-                {
-                    export_clicked = true;
+                    clear_history_clicked = true;
                 }
             });
+            ui.add_space(6.0);
+            if ui::button(ui, &export_json_label, BtnKind::Secondary, 34.0)
+                .on_hover_text(format!("{export_hint} au format JSON"))
+                .clicked()
+            {
+                export_json_clicked = true;
+            }
+            ui.add_space(6.0);
+            if ui::button(ui, &export_csv_label, BtnKind::Secondary, 34.0)
+                .on_hover_text(format!("{export_hint} au format CSV"))
+                .clicked()
+            {
+                export_clicked = true;
+            }
         });
         ui.add_space(12.0);
 
@@ -276,19 +287,13 @@ impl ColdSortApp {
         let mut filter_text = self.filter_text.clone();
         let mut filter_method = self.filter_method;
         let mut filter_status = self.filter_status;
-        let selected_undoable: Vec<i64> = self
-            .entries
-            .iter()
-            .filter(|e| e.is_undoable() && self.selected.contains(&e.id))
-            .map(|e| e.id)
-            .collect();
         let undo_running = self.undo_running;
-        let selected_visible_count = undoable_visible_at_top
+        let selected_visible_count = undoable_visible
             .iter()
             .filter(|id| self.selected.contains(id))
             .count();
-        let all_visible_selected = !undoable_visible_at_top.is_empty()
-            && selected_visible_count == undoable_visible_at_top.len();
+        let all_visible_selected =
+            !undoable_visible.is_empty() && selected_visible_count == undoable_visible.len();
 
         Frame::new()
             .fill(ui::CARD)
@@ -364,7 +369,7 @@ impl ColdSortApp {
                         if !selected_undoable.is_empty() {
                             ui.add_enabled_ui(!undo_running, |ui| {
                                 let label =
-                                    format!("annuler la sélection ({})", selected_undoable.len());
+                                    format!("remettre à l'origine ({})", selected_undoable.len());
                                 if ui::button(ui, &label, BtnKind::Danger, 28.0).clicked() {
                                     batch_undo_clicked = true;
                                 }
@@ -377,8 +382,8 @@ impl ColdSortApp {
                         if ui::checkbox_row(
                             ui,
                             &mut all_visible,
-                            "tout sélectionner",
-                            !undoable_visible_at_top.is_empty(),
+                            "tout sélectionner (annulables affichés)",
+                            !undoable_visible.is_empty(),
                         ) {
                             select_all_clicked = true;
                         }
@@ -390,16 +395,22 @@ impl ColdSortApp {
             filter_method = None;
             filter_status = None;
         }
+        let filters_changed = filter_text != self.filter_text
+            || filter_method != self.filter_method
+            || filter_status != self.filter_status;
         self.filter_text = filter_text;
         self.filter_method = filter_method;
         self.filter_status = filter_status;
+        if filters_changed {
+            self.journal_limit = JOURNAL_PAGE;
+        }
 
         ui.add_space(6.0);
         ui.add(
             egui::Label::new(ui::mono(
-                "méthodes : règle = règle explicite (mots-clés, mime, taille) · analyse = nature réelle, extension ou thème du contenu · ia = anciennes entrées uniquement — statuts : déplacé = déplacement réel réversible · simulé = à blanc · doublon / ignoré = laissé en place · erreur = échec, fichier conservé · annulé = remis à l'origine",
+                "méthodes : règle = règle explicite (mots-clés, mime, taille) · analyse = nature réelle, extension ou thème du contenu · ia = anciennes entrées uniquement — statuts : déplacé = déplacement réel réversible · simulé = à blanc · doublon / ignoré = laissé en place · erreur = échec, fichier conservé · déjà annulé = remis à l'origine",
                 10.0,
-                ui::MUTED_2,
+                ui::MUTED,
             ))
             .wrap(),
         );
@@ -429,11 +440,14 @@ impl ColdSortApp {
                     );
                 }
                 if fb.successes.len() > 6 {
+                    let extra = fb.successes.len() - 6;
                     ui::label(
                         ui,
                         format!(
-                            "[ok] +{} autre(s) fichier(s) remis à leur emplacement d'origine",
-                            fb.successes.len() - 6
+                            "[ok] +{} autre{} fichier{} remis à leur emplacement d'origine",
+                            extra,
+                            accord_s(extra),
+                            accord_s(extra)
                         ),
                         10.5,
                         ui::MUTED,
@@ -450,9 +464,15 @@ impl ColdSortApp {
                     );
                 }
                 if fb.failures.len() > 6 {
+                    let extra = fb.failures.len() - 6;
                     ui::label(
                         ui,
-                        format!("[erreur] +{} autre(s) échec(s)", fb.failures.len() - 6),
+                        format!(
+                            "[erreur] +{} autre{} échec{}",
+                            extra,
+                            accord_s(extra),
+                            accord_s(extra)
+                        ),
                         10.5,
                         ui::TEXT_SOFT,
                     );
@@ -464,15 +484,10 @@ impl ColdSortApp {
         }
         ui.add_space(10.0);
 
-        let filtered: Vec<HistoryEntry> = filter_entries(
-            &self.entries,
-            &self.filter_text,
-            self.filter_method,
-            self.filter_status,
-        )
-        .into_iter()
-        .cloned()
-        .collect();
+        let total_filtered = filtered.len();
+        let limit = self.journal_limit.max(JOURNAL_PAGE);
+        let shown_count = total_filtered.min(limit);
+        let remaining = total_filtered.saturating_sub(shown_count);
 
         let table_h = (ui.available_height() - 4.0).max(260.0);
         let selected_snapshot = self.selected.clone();
@@ -583,7 +598,7 @@ impl ColdSortApp {
                         .max_height(scroll_h)
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            for e in &filtered {
+                            for e in filtered.iter().take(shown_count) {
                                 let expanded = expanded_snapshot.contains(&e.id);
                                 let row_rect =
                                     Rect::from_min_size(ui.cursor().min, vec2(inner_w, 44.0));
@@ -740,7 +755,7 @@ impl ColdSortApp {
                                                     undo_id = Some(e.id);
                                                 }
                                             } else {
-                                                ui::label(ui, "non annulable", 9.5, ui::MUTED_2)
+                                                ui::label(ui, "non annulable", 10.5, ui::MUTED)
                                                     .on_hover_text(undo_reason(e));
                                             }
                                         });
@@ -768,6 +783,35 @@ impl ColdSortApp {
                                     Stroke::new(1.0_f32, ui::BORDER_SOFT),
                                 );
                             }
+                            if remaining > 0 {
+                                ui.add_space(10.0);
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
+                                    ui::label(
+                                        ui,
+                                        &format!(
+                                            "affichage de {shown_count} sur {total_filtered} décisions"
+                                        ),
+                                        10.5,
+                                        ui::MUTED,
+                                    );
+                                    if ui::button_small(ui, "charger plus", BtnKind::Ghost)
+                                        .clicked()
+                                    {
+                                        load_more_clicked = true;
+                                    }
+                                    ui::label(
+                                        ui,
+                                        &format!(
+                                            "{} restante{} — affinez ou réinitialisez les filtres",
+                                            remaining,
+                                            accord_s(remaining)
+                                        ),
+                                        10.5,
+                                        ui::MUTED,
+                                    );
+                                });
+                            }
                         });
                 }
             });
@@ -783,20 +827,15 @@ impl ColdSortApp {
             }
         }
         if select_all_clicked {
-            let undoable_visible: Vec<i64> = filtered
-                .iter()
-                .filter(|e| e.is_undoable())
-                .map(|e| e.id)
-                .collect();
             let all_selected = !undoable_visible.is_empty()
                 && undoable_visible.iter().all(|id| self.selected.contains(id));
             if all_selected {
-                for id in undoable_visible {
-                    self.selected.remove(&id);
+                for id in &undoable_visible {
+                    self.selected.remove(id);
                 }
             } else {
-                for id in undoable_visible {
-                    self.selected.insert(id);
+                for id in &undoable_visible {
+                    self.selected.insert(*id);
                 }
             }
         }
@@ -804,7 +843,10 @@ impl ColdSortApp {
             self.selected.clear();
         }
         if batch_undo_clicked {
-            self.start_undo(selected_undoable);
+            self.undo_confirm = Some(selected_undoable);
+        }
+        if load_more_clicked {
+            self.journal_limit = limit + JOURNAL_PAGE;
         }
         if let Some(id) = undo_id {
             self.start_undo(vec![id]);
@@ -860,6 +902,8 @@ mod tests {
         assert!(undo_reason(&entry(Status::Duplicate, false)).contains("doublon"));
         assert!(undo_reason(&entry(Status::Undone, true)).contains("déjà annulé"));
         assert!(undo_reason(&entry(Status::Error, false)).contains("échoué"));
-        assert!(undo_reason(&entry(Status::Moved, false)).contains("destination absente"));
+        let possible = undo_reason(&entry(Status::Moved, false));
+        assert!(possible.contains("annulation possible"));
+        assert!(possible.contains("fichier absent"));
     }
 }

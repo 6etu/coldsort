@@ -11,6 +11,7 @@ impl ColdSortApp {
             || self.target_delete_confirm.is_some()
             || self.config_import_open
             || self.clear_history_confirm
+            || self.undo_confirm.is_some()
     }
 
     pub(super) fn render_modals(&mut self, ctx: &Context) {
@@ -32,6 +33,7 @@ impl ColdSortApp {
         self.render_picker(ctx);
         self.render_delete_confirm(ctx);
         self.render_clear_history_modal(ctx);
+        self.render_undo_confirm(ctx);
     }
 
     pub(super) fn render_import_config(&mut self, ctx: &Context) {
@@ -665,6 +667,7 @@ impl ColdSortApp {
                     self.selected.clear();
                     self.history_expanded.clear();
                     self.undo_feedback = None;
+                    self.undo_confirm = None;
                     self.refresh_history();
                     self.toast(format!("{n} {noun} supprimées"), ToastKind::Success);
                 }
@@ -673,6 +676,63 @@ impl ColdSortApp {
             self.clear_history_confirm = false;
         } else if close {
             self.clear_history_confirm = false;
+        }
+    }
+
+    pub(super) fn render_undo_confirm(&mut self, ctx: &Context) {
+        let Some(ids) = self.undo_confirm.clone() else {
+            return;
+        };
+        let n = ids.len();
+        let mut close = false;
+        let mut confirm = false;
+        let verb = if n < 2 { "retourne" } else { "retournent" };
+        let undo_running = self.undo_running;
+        Window::new("undo_batch_confirm")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .order(Order::Foreground)
+            .frame(ui::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui::label(ui, "remettre à l'origine ?", 17.0, ui::TEXT);
+                ui.add_space(8.0);
+                ui::label(
+                    ui,
+                    &format!(
+                        "{} fichier{} {} à l'emplacement d'origine (aucun écrasement). Les déplacements réussis seront marqués « déjà annulé ».",
+                        n,
+                        accord_s(n),
+                        verb
+                    ),
+                    12.0,
+                    ui::TEXT_SOFT,
+                );
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled_ui(!undo_running, |ui| {
+                                ui::button(ui, "remettre à l'origine", BtnKind::Danger, 32.0)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            confirm = true;
+                        }
+                        if ui::button(ui, "annuler", BtnKind::Ghost, 32.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if confirm {
+            self.undo_confirm = None;
+            self.start_undo(ids);
+        } else if close {
+            self.undo_confirm = None;
         }
     }
 

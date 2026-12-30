@@ -604,11 +604,3 @@ impl ColdSortApp {
         }
     }
 }
-
-fn accord_s(n: usize) -> &'static str {
-    if n < 2 {
-        ""
-    } else {
-        "s"
-    }
-}

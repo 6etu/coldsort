@@ -30,6 +30,8 @@ const HEADER_H: f32 = 56.0;
 const FOOTER_H: f32 = 28.0;
 const PAGE_MARGIN: f32 = 32.0;
 const MAX_CONTENT_W: f32 = 1320.0;
+/// Taille de page du journal (le reste se charge via « charger plus »).
+const JOURNAL_PAGE: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -421,6 +423,10 @@ pub struct ColdSortApp {
     settle_text: String,
     /// Lignes du journal dont le détail est déplié.
     history_expanded: HashSet<i64>,
+    /// Nombre de lignes du journal affichées (pagination « charger plus »).
+    journal_limit: usize,
+    /// Annulation en lot en attente de confirmation (ids).
+    undo_confirm: Option<Vec<i64>>,
     /// Dernier retour d'annulation par fichier (journal).
     undo_feedback: Option<UndoFeedback>,
     /// Noms des fichiers demandés à l'annulation en cours.
@@ -571,6 +577,8 @@ impl ColdSortApp {
             watch_interval_text,
             settle_text,
             history_expanded: HashSet::new(),
+            journal_limit: JOURNAL_PAGE,
+            undo_confirm: None,
             undo_feedback: None,
             undo_requested_names: Vec::new(),
             picker: None,
@@ -1246,8 +1254,9 @@ impl ColdSortApp {
         match export_csv(&filtered, &path) {
             Ok(()) => self.toast(
                 format!(
-                    "export csv · {} décision(s) → {}",
+                    "export csv · {} décision{} → {}",
                     filtered.len(),
+                    widgets::accord_s(filtered.len()),
                     path.display()
                 ),
                 ToastKind::Success,
@@ -1272,8 +1281,9 @@ impl ColdSortApp {
         match export_json(&filtered, &path) {
             Ok(()) => self.toast(
                 format!(
-                    "export json · {} décision(s) → {}",
+                    "export json · {} décision{} → {}",
                     filtered.len(),
+                    widgets::accord_s(filtered.len()),
                     path.display()
                 ),
                 ToastKind::Success,

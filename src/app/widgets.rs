@@ -1,5 +1,14 @@
 use super::*;
 
+/// Accord français minimal : rien pour 0 et 1, « s » ensuite.
+pub(super) fn accord_s(n: usize) -> &'static str {
+    if n < 2 {
+        ""
+    } else {
+        "s"
+    }
+}
+
 pub(super) fn cell(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(
         vec2(width, 22.0),
