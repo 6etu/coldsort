@@ -590,6 +590,9 @@ impl ColdSortApp {
     }
 
     fn set_screen(&mut self, screen: Screen) {
+        if self.screen == Screen::Plan && screen != Screen::Plan {
+            self.plan_run_real = None;
+        }
         self.screen = screen;
     }
 
@@ -621,13 +624,8 @@ impl ColdSortApp {
                     self.open_plan_on_ready = true;
                     self.start_job(JobMode::Simulate);
                 }
-            } else if self.active_job.is_none() && !self.plan_in_progress {
-                if self.frozen_plan.is_some() {
-                    self.set_screen(Screen::Plan);
-                } else {
-                    self.open_plan_on_ready = true;
-                    self.start_job(JobMode::Simulate);
-                }
+            } else {
+                self.open_or_build_plan();
             }
             return;
         }

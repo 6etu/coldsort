@@ -121,21 +121,25 @@ impl ColdSortApp {
             ui::label(ui, "·", 13.0, ui::MUTED_2);
             ui::label(
                 ui,
-                &format!("{} doublons", counts.duplicates),
+                &format!(
+                    "{} doublon{}",
+                    counts.duplicates,
+                    accord_s(counts.duplicates)
+                ),
                 12.0,
                 ui::TEXT_SOFT,
             );
             ui::label(ui, "·", 13.0, ui::MUTED_2);
             ui::label(
                 ui,
-                &format!("{} ignorés", counts.skipped),
+                &format!("{} ignoré{}", counts.skipped, accord_s(counts.skipped)),
                 12.0,
                 ui::TEXT_SOFT,
             );
             ui::label(ui, "·", 13.0, ui::MUTED_2);
             ui::label(
                 ui,
-                &format!("{} erreurs", counts.errors),
+                &format!("{} erreur{}", counts.errors, accord_s(counts.errors)),
                 12.0,
                 ui::TEXT_SOFT,
             );
@@ -263,7 +267,13 @@ impl ColdSortApp {
                 );
                 ui::label(
                     ui,
-                    &format!("· {} fichier(s) · {} coché(s)", total, sel),
+                    &format!(
+                        "· {} fichier{} · {} coché{}",
+                        total,
+                        accord_s(total),
+                        sel,
+                        accord_s(sel)
+                    ),
                     10.5,
                     ui::MUTED,
                 );
@@ -312,7 +322,7 @@ impl ColdSortApp {
                                 ui,
                                 &format!(
                                     "→ {}/{}",
-                                    trunk(&dest_dir, 4),
+                                    truncate_chars(&dest_dir, 4),
                                     truncate_chars(&dest_name, 34)
                                 ),
                                 11.0,
@@ -507,13 +517,11 @@ impl ColdSortApp {
             let real = self.plan_run_real.unwrap_or(!durable_sim);
             let consequence = if real {
                 format!(
-                    "conséquence : {} fichier(s) coché(s) déplacé(s) vers les destinations gelées ci-dessus · aucun écrasement · annulable depuis le bloc résultat{}",
+                    "conséquence : {} fichier{} coché{} déplacé{} vers les destinations gelées ci-dessus · aucun écrasement · annulable depuis le bloc résultat · le réglage durable « simulation par défaut » n'est pas modifié",
                     selected_count,
-                    if durable_sim {
-                        " · le réglage durable « simulation par défaut » n'est pas modifié"
-                    } else {
-                        ""
-                    }
+                    accord_s(selected_count),
+                    accord_s(selected_count),
+                    accord_s(selected_count)
                 )
             } else {
                 format!(
@@ -521,18 +529,23 @@ impl ColdSortApp {
                     if durable_sim { "activé" } else { "désactivé" }
                 )
             };
-            ui::label(
-                ui,
-                truncate_chars(&consequence, 150),
-                10.5,
-                if real { ui::TEXT_SOFT } else { ui::MUTED },
-            )
-            .on_hover_text(consequence);
+            ui.add(
+                egui::Label::new(ui::mono(
+                    &consequence,
+                    10.5,
+                    if real { ui::TEXT_SOFT } else { ui::MUTED },
+                ))
+                .wrap(),
+            );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let can_run = !stale && !busy;
                 if real {
-                    let label = format!("déplacer {} fichier(s)", selected_count);
+                    let label = format!(
+                        "déplacer {} fichier{}",
+                        selected_count,
+                        accord_s(selected_count)
+                    );
                     if ui
                         .add_enabled_ui(can_run && selected_count > 0, |ui| {
                             ui::button(ui, &label, BtnKind::Primary, 34.0)
@@ -597,6 +610,10 @@ impl ColdSortApp {
     }
 }
 
-fn trunk(text: &str, max: usize) -> String {
-    truncate_chars(text, max)
+fn accord_s(n: usize) -> &'static str {
+    if n < 2 {
+        ""
+    } else {
+        "s"
+    }
 }

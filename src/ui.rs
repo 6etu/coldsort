@@ -84,7 +84,7 @@ pub fn apply_theme(ctx: &egui::Context) {
 
     v.widgets.active.bg_fill = Color32::from_rgb(30, 30, 30);
     v.widgets.active.weak_bg_fill = Color32::from_rgb(30, 30, 30);
-    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, SIGNAL);
     v.widgets.active.fg_stroke = Stroke::new(1.0_f32, ACCENT_BRIGHT);
     v.widgets.active.corner_radius = CornerRadius::same(2);
 
@@ -106,7 +106,7 @@ pub fn paint_background(ui: &Ui) {
 pub fn card_frame() -> Frame {
     Frame::new()
         .fill(CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(0.0)
         .inner_margin(Margin::same(16))
 }
