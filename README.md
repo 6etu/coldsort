@@ -1,5 +1,7 @@
 # coldsort
 
+[English](README.en.md)
+
 ColdSort range votre dossier Téléchargements à votre place. Il regarde le contenu réel de chaque fichier, pas seulement son extension, puis il vous propose un plan de tri que vous relisez avant de confirmer. Rien ne bouge sans votre accord, et chaque déplacement peut être annulé.
 
 Application Windows en Rust : un seul exécutable, aucune installation, aucun compte, aucune donnée envoyée sur internet.
@@ -77,6 +79,8 @@ Le classement est fait localement, par des règles que vous pouvez modifier dans
 ## Configuration
 
 Les réglages se trouvent dans `%APPDATA%\ColdSort\config.toml`. Le fichier est créé au premier lancement si nécessaire, et il est sauvegardé automatiquement dès que vous changez une option à l'écran. Vous pouvez aussi le modifier à la main : il est relu au démarrage suivant.
+
+La langue de l'interface se choisit dans l'écran Réglages (section « langue », Français / English) et est enregistrée sous `lang = "fr"` ou `lang = "en"` dans ce même fichier. Les anciens fichiers sans ce champ démarrent en français.
 
 Un exemple complet et commenté est fourni dans [`examples/config.toml`](examples/config.toml). En bref, le fichier indique le dossier surveillé, les options de tri (simulation par défaut, surveillance continue, renommage des conflits, détection des doublons) et la liste des dossiers cibles avec leurs extensions, mots-clés et bornes de taille.
 
