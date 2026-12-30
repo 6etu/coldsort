@@ -128,6 +128,7 @@ impl TrayManager {
         let stop_fwd = Arc::clone(&stop);
         let show_id_str = show_id.0.clone();
         let quit_id_str = quit_id.0.clone();
+        let action_tx_fwd = action_tx.clone();
         let forward_thread = thread::Builder::new()
             .name("coldsort-tray-forward".to_string())
             .spawn(move || {
@@ -141,7 +142,7 @@ impl TrayManager {
                         recv(tray_rx) -> msg => {
                             if let Ok(ev) = msg {
                                 if let Some(action) = tray_event_action(&ev) {
-                                    if action_tx.send(action).is_err() {
+                                    if action_tx_fwd.send(action).is_err() {
                                         break;
                                     }
                                     // Réveil egui depuis ce thread : déclenche
@@ -159,7 +160,7 @@ impl TrayManager {
                                 if let Some(action) =
                                     menu_event_action(&ev.id, &show_id_str, &quit_id_str)
                                 {
-                                    if action_tx.send(action).is_err() {
+                                    if action_tx_fwd.send(action).is_err() {
                                         break;
                                     }
                                     if let Some(ctx) = &ctx {
