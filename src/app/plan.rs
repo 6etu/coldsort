@@ -53,6 +53,9 @@ impl ColdSortApp {
                 let avail_h = ui.available_height();
                 let footer_h = 146.0;
                 let scroll_h = (avail_h - footer_h).max(140.0);
+                // En flottant, la poignée dormante est peinte à opacité 0 (invisible
+                // sur capture statique) : opacité locale au Ui du plan uniquement.
+                ui.style_mut().spacing.scroll.dormant_handle_opacity = 0.55;
                 ScrollArea::vertical()
                     .id_salt("plan_scroll")
                     .max_height(scroll_h)
