@@ -16,6 +16,10 @@ pub const BORDER: Color32 = Color32::from_rgb(42, 42, 42);
 pub const BORDER_SOFT: Color32 = Color32::from_rgb(28, 28, 28);
 pub const ACCENT: Color32 = Color32::from_rgb(235, 235, 235);
 pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(255, 255, 255);
+/// Accent unique ambre signal : uniquement dans la whitelist de la spec §1.5
+/// (piste du toggle activé, soulignement de l'onglet actif, remplissage de la
+/// barre du job en cours, carré « à vérifier »/erreurs > 0 doublé de son texte).
+pub const SIGNAL: Color32 = Color32::from_rgb(232, 163, 61);
 pub const TEXT: Color32 = Color32::from_rgb(232, 232, 232);
 pub const TEXT_SOFT: Color32 = Color32::from_rgb(176, 176, 176);
 pub const MUTED: Color32 = Color32::from_rgb(122, 122, 122);
@@ -80,7 +84,7 @@ pub fn apply_theme(ctx: &egui::Context) {
 
     v.widgets.active.bg_fill = Color32::from_rgb(30, 30, 30);
     v.widgets.active.weak_bg_fill = Color32::from_rgb(30, 30, 30);
-    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, ACCENT);
+    v.widgets.active.bg_stroke = Stroke::new(1.0_f32, SIGNAL);
     v.widgets.active.fg_stroke = Stroke::new(1.0_f32, ACCENT_BRIGHT);
     v.widgets.active.corner_radius = CornerRadius::same(2);
 
@@ -102,7 +106,7 @@ pub fn paint_background(ui: &Ui) {
 pub fn card_frame() -> Frame {
     Frame::new()
         .fill(CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SOFT))
+        .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(0.0)
         .inner_margin(Margin::same(16))
 }
@@ -286,7 +290,7 @@ pub fn toggle_switch(ui: &mut Ui, value: &mut bool, enabled: bool) -> bool {
     let (track, border, knob) = if !interactive {
         (Color32::TRANSPARENT, BORDER_SOFT, MUTED_2)
     } else if on {
-        (ACCENT, if hovered { ACCENT_BRIGHT } else { ACCENT }, BG)
+        (SIGNAL, SIGNAL, BG)
     } else {
         (
             Color32::TRANSPARENT,
@@ -415,16 +419,23 @@ pub fn checkbox_row(ui: &mut Ui, value: &mut bool, text: &str, enabled: bool) ->
     changed
 }
 
-pub fn nav_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
+pub fn nav_tab(ui: &mut Ui, text: &str, active: bool, enabled: bool) -> Response {
     let font = FontId::monospace(12.5);
     let text_w = ui
         .painter()
         .layout_no_wrap(text.to_string(), font.clone(), TEXT)
         .size()
         .x;
-    let (rect, resp) = ui.allocate_exact_size(vec2(text_w + 26.0, 56.0), Sense::click());
-    let hovered = resp.hovered();
-    let color = if active {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(text_w + 26.0, 56.0), sense);
+    let hovered = enabled && resp.hovered();
+    let color = if !enabled {
+        MUTED_2
+    } else if active {
         TEXT
     } else if hovered {
         TEXT_SOFT
@@ -432,7 +443,7 @@ pub fn nav_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
         MUTED
     };
     let painter = ui.painter();
-    let bg = if hovered || active {
+    let bg = if hovered || (active && enabled) {
         Color32::from_rgb(16, 16, 16)
     } else {
         Color32::TRANSPARENT
@@ -441,13 +452,13 @@ pub fn nav_tab(ui: &mut Ui, text: &str, active: bool) -> Response {
         painter.rect_filled(rect, 2.0, bg);
     }
     painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
-    if active {
+    if active && enabled {
         painter.line_segment(
             [
                 pos2(rect.left() + 8.0, rect.bottom() - 1.0),
                 pos2(rect.right() - 8.0, rect.bottom() - 1.0),
             ],
-            Stroke::new(2.0_f32, ACCENT),
+            Stroke::new(2.0_f32, SIGNAL),
         );
     }
     if hovered {

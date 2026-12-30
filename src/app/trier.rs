@@ -1,4 +1,4 @@
-use super::launch::*;
+use super::widgets::*;
 use super::*;
 
 impl ColdSortApp {
@@ -19,15 +19,27 @@ impl ColdSortApp {
                 ui::label(ui, "/ tri local des téléchargements", 11.0, ui::MUTED);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(PAGE_MARGIN);
-                    if ui::nav_tab(ui, "historique", current == Screen::History).clicked() {
-                        go = Some(Screen::History);
+                    if ui::nav_tab(ui, "réglages", current == Screen::Reglages, true).clicked() {
+                        go = Some(Screen::Reglages);
                     }
-                    if ui::nav_tab(ui, "configuration", current == Screen::Configuration).clicked()
-                    {
-                        go = Some(Screen::Configuration);
+                    if ui::nav_tab(ui, "journal", current == Screen::Journal, true).clicked() {
+                        go = Some(Screen::Journal);
                     }
-                    if ui::nav_tab(ui, "dashboard", current == Screen::Dashboard).clicked() {
-                        go = Some(Screen::Dashboard);
+                    if ui::nav_tab(ui, "règles", current == Screen::Regles, true).clicked() {
+                        go = Some(Screen::Regles);
+                    }
+                    let has_plan = self.frozen_plan.is_some();
+                    let plan_tab = ui::nav_tab(ui, "plan", current == Screen::Plan, has_plan);
+                    if has_plan && plan_tab.clicked() {
+                        go = Some(Screen::Plan);
+                    }
+                    plan_tab.on_hover_text(if has_plan {
+                        "revoir le plan de tri préparé par la dernière analyse"
+                    } else {
+                        "lancez une analyse pour préparer un plan"
+                    });
+                    if ui::nav_tab(ui, "trier", current == Screen::Trier, true).clicked() {
+                        go = Some(Screen::Trier);
                     }
                 });
             },
@@ -106,12 +118,16 @@ impl ColdSortApp {
 
     // ------------------------------------------------------------------ dashboard
 
-    pub(super) fn render_dashboard_content(&mut self, ui: &mut Ui) {
+    pub(super) fn render_trier_content(&mut self, ui: &mut Ui) {
         let mut action: Option<DashAction> = None;
+        let busy = self.active_job.is_some() || self.plan_in_progress;
+        let has_plan = self.frozen_plan.is_some();
+        let selected_n = self.plan_selected_count();
+        let mut counter_analyze = false;
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui::label(ui, "dashboard", 26.0, ui::TEXT);
+                ui::label(ui, "trier", 26.0, ui::TEXT);
                 ui.add_space(1.0);
                 let sub = format!(
                     "vue d'ensemble du tri · dossier surveillé : {}",
@@ -120,30 +136,33 @@ impl ColdSortApp {
                 ui::label(ui, truncate_chars(&sub, 100), 11.5, ui::MUTED);
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let busy = self.active_job.is_some();
+                // Un seul bouton primaire visible, compté quand un plan existe.
                 ui.add_enabled_ui(!busy, |ui| {
-                    if ui::button(ui, "Trier maintenant", BtnKind::Primary, 36.0).clicked() {
-                        action = Some(DashAction::Sort);
-                    }
-                    if ui::button(ui, "Analyser maintenant", BtnKind::Secondary, 36.0).clicked() {
-                        action = Some(DashAction::Analyze);
-                    }
-                    if !self.preview_entries.is_empty() && !busy {
-                        let label = format!("aperçu du plan ({})", self.preview_entries.len());
-                        if ui::button(ui, &label, BtnKind::Secondary, 36.0).clicked() {
-                            action = Some(DashAction::Preview);
+                    if has_plan {
+                        let label = format!("revoir le plan ({})", selected_n);
+                        if ui::button(ui, &label, BtnKind::Primary, 36.0).clicked() {
+                            action = Some(DashAction::OpenPlan);
                         }
+                        ui.add_space(8.0);
+                        if ui::button(ui, "ré-analyser", BtnKind::Secondary, 36.0).clicked() {
+                            action = Some(DashAction::Analyze);
+                        }
+                    } else if ui::button(ui, "Analyser maintenant", BtnKind::Primary, 36.0)
+                        .clicked()
+                    {
+                        action = Some(DashAction::Analyze);
                     }
                 });
             });
         });
         ui.add_space(14.0);
 
-        // --- Bandeau d'état ---
+        // --- Bandeau d'état + conséquences permanentes des toggles ---
         let status = self.current_status();
         let paused = self.paused;
         let continuous = self.settings.continuous_watch;
         let sim_default = self.settings.simulation_default;
+        let plan_hold = self.plan_hold;
         let active_mode = self.active_job.as_ref().map(|j| j.mode);
         let desc = match status {
             RuntimeStatus::Active => {
@@ -165,7 +184,7 @@ impl ColdSortApp {
             }
             RuntimeStatus::Paused => {
                 if !continuous {
-                    "tri à la demande · lancez une analyse ou un tri réel".to_string()
+                    "tri à la demande · lancez une analyse pour préparer un plan".to_string()
                 } else {
                     "surveillance en pause · les nouveaux fichiers attendent leur tour".to_string()
                 }
@@ -176,6 +195,10 @@ impl ColdSortApp {
         let mut sim_changed = false;
         let mut auto_changed = false;
         let mut pause_clicked = false;
+        let job_info = self
+            .active_job
+            .as_ref()
+            .map(|j| (j.mode, j.done, j.total, j.current.clone()));
 
         ui::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -204,11 +227,68 @@ impl ColdSortApp {
                     ui::label(ui, "surveillance auto", 11.0, ui::TEXT_SOFT);
                 });
             });
+            ui.add_space(8.0);
+            ui::hsep(ui, ui.available_width());
+            ui.add_space(6.0);
+            ui::label(
+                ui,
+                if sim_default {
+                    "simulation durable activée : aucun fichier n'est déplacé, ni manuellement ni par la surveillance"
+                } else {
+                    "réel durable : la surveillance et le tri déplacent réellement les fichiers"
+                },
+                10.5,
+                ui::TEXT_SOFT,
+            );
+            ui::label(
+                ui,
+                if continuous {
+                    "surveillance auto activée : les nouveaux fichiers stables sont triés automatiquement"
+                } else {
+                    "surveillance auto désactivée : tri à la demande uniquement"
+                },
+                10.5,
+                if continuous {
+                    ui::TEXT_SOFT
+                } else {
+                    ui::MUTED
+                },
+            );
+            if plan_hold {
+                ui::label(
+                    ui,
+                    "surveillance suspendue pendant la revue du plan — reprise à la fermeture ou à la fin de l'exécution",
+                    10.5,
+                    ui::TEXT_SOFT,
+                );
+            }
+            if let Some((mode, done, total, current)) = &job_info {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui::label(ui, "opération en cours", 10.5, ui::MUTED);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui::label(
+                            ui,
+                            format!("{} · {}/{} · {}", mode.label_fr(), done, total, truncate_chars(current, 42)),
+                            10.5,
+                            ui::TEXT_SOFT,
+                        );
+                    });
+                });
+                ui.add_space(4.0);
+                let frac = if *total == 0 {
+                    0.0
+                } else {
+                    (*done as f32 / *total as f32).clamp(0.0, 1.0)
+                };
+                progress_bar(ui, frac, 5.0, ui::BORDER_SOFT, ui::SIGNAL);
+            }
         });
 
         if pause_clicked {
             self.paused = !self.paused;
-            self.paused_flag.store(self.paused, Ordering::Relaxed);
+            self.paused_flag
+                .store(self.paused || self.plan_hold, Ordering::Relaxed);
             if self.paused {
                 self.toast("surveillance en pause", ToastKind::Info);
             } else {
@@ -244,7 +324,7 @@ impl ColdSortApp {
                 );
             } else {
                 self.toast(
-                    "simulation désactivée · « Trier maintenant » déplacera réellement",
+                    "simulation désactivée · « revoir le plan » déplacera réellement la sélection",
                     ToastKind::Warn,
                 );
             }
@@ -252,17 +332,22 @@ impl ColdSortApp {
             self.sync_runtime();
         }
 
+        if counter_analyze {
+            action = Some(DashAction::Analyze);
+        }
         if let Some(act) = action {
             match act {
-                DashAction::Analyze => self.start_job(JobMode::Simulate),
-                DashAction::Sort => self.request_sort(),
-                DashAction::Preview => self.preview_open = true,
+                DashAction::Analyze => {
+                    self.open_plan_on_ready = true;
+                    self.start_job(JobMode::Simulate);
+                }
+                DashAction::OpenPlan => self.set_screen(Screen::Plan),
             }
         }
 
         ui.add_space(12.0);
 
-        // --- Compteurs ---
+        // --- Compteurs hiérarchisés ---
         let stats = self.stats;
         let cards: [(&str, String, &str); 5] = [
             (
@@ -283,61 +368,179 @@ impl ColdSortApp {
             (
                 "erreurs",
                 format_count_fr(stats.errors as f64),
-                "à vérifier dans l'historique",
+                "à vérifier dans le journal",
             ),
             (
-                "espace libéré",
+                "espace dégagé",
                 format_bytes_fr(stats.freed_bytes as f64),
-                "sur le disque",
+                "du dossier surveillé",
             ),
         ];
         let gap = 18.0;
         let card_w = (ui.available_width() - gap * 4.0) / 5.0;
+        let pending_n = stats.pending;
+        let errors_n = stats.errors;
         ui::hsep(ui, ui.available_width());
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            for (label, value, sub) in &cards {
+            for (i, (label, value, sub)) in cards.iter().enumerate() {
                 ui.vertical(|ui| {
                     ui.set_width(card_w);
                     ui::label(ui, *label, 10.5, ui::MUTED);
                     ui.add_space(3.0);
-                    ui::label(ui, value.clone(), 26.0, ui::TEXT);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui::label(ui, value.clone(), 26.0, ui::TEXT);
+                        if i == 3 && errors_n > 0 {
+                            ui::dot(ui, ui::SIGNAL, 8.0);
+                        }
+                    });
                     ui.add_space(2.0);
                     ui::label(ui, *sub, 10.0, ui::MUTED_2);
+                    if i == 2 && pending_n > 0 && !busy {
+                        if ui::button_small(ui, "préparer le plan →", BtnKind::Ghost).clicked() {
+                            counter_analyze = true;
+                        }
+                    }
                 });
             }
         });
         ui.add_space(10.0);
         ui::hsep(ui, ui.available_width());
 
-        if !self.preview_entries.is_empty() && self.active_job.is_none() && !self.plan_in_progress {
-            let selected = self.preview_selected.len();
+        // --- Bloc résultat du dernier tri + annulation directe ---
+        if let Some(res) = self.last_result.clone() {
+            let mut undo_batch = false;
+            let mut dismiss = false;
+            ui.add_space(10.0);
             ui::card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui::label(ui, "plan de triage prêt", 13.0, ui::TEXT);
                         ui::label(
                             ui,
-                            format!(
-                                "{} fichier(s) simulé(s) · {} sélectionné(s) · aucun déplacement avant validation",
-                                self.preview_entries.len(),
-                                selected
-                            ),
-                            10.5,
-                            ui::MUTED,
+                            if res.stopped {
+                                "dernier tri · arrêté en cours de route"
+                            } else {
+                                "dernier tri"
+                            },
+                            13.0,
+                            ui::TEXT,
                         );
+                        let mut counts = format!(
+                            "{} déplacé(s) · {} ignoré(s) · {} erreur(s) · {} non traité(s)",
+                            res.moved_ids.len(),
+                            res.ignored.len(),
+                            res.errors.len(),
+                            res.not_processed.len()
+                        );
+                        if res.bytes_freed > 0 {
+                            counts.push_str(&format!(
+                                " · {} dégagé(s)",
+                                format_bytes_fr(res.bytes_freed as f64)
+                            ));
+                        }
+                        ui::label(ui, counts, 11.0, ui::TEXT_SOFT);
+                        if let Some(fatal) = &res.fatal {
+                            ui::label(ui, format!("[erreur] {fatal}"), 11.0, ui::ACCENT_BRIGHT);
+                        }
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui::button(ui, "ouvrir l'aperçu", BtnKind::Primary, 30.0).clicked() {
-                            self.preview_open = true;
+                        ui.add_enabled_ui(!self.undo_running, |ui| {
+                            if !res.moved_ids.is_empty() {
+                                let label = format!("annuler ce tri ({})", res.moved_ids.len());
+                                if ui::button(ui, &label, BtnKind::Danger, 30.0).clicked() {
+                                    undo_batch = true;
+                                }
+                            }
+                        });
+                        ui.add_space(6.0);
+                        if ui::button_small(ui, "masquer", BtnKind::Ghost).clicked() {
+                            dismiss = true;
                         }
                     });
                 });
+                for (tag, list) in [("ignoré", &res.ignored), ("erreur", &res.errors)] {
+                    for (name, reason) in list.iter().take(4) {
+                        ui.add(
+                            egui::Label::new(ui::mono(
+                                format!(
+                                    "[{tag}] « {} » : {}",
+                                    truncate_chars(name, 32),
+                                    truncate_chars(reason, 110)
+                                ),
+                                10.5,
+                                ui::MUTED,
+                            ))
+                            .truncate(),
+                        )
+                        .on_hover_text(reason.clone());
+                    }
+                }
+                if !res.not_processed.is_empty() {
+                    let names: Vec<String> = res.not_processed.iter().take(6).cloned().collect();
+                    ui::label(
+                        ui,
+                        truncate_chars(
+                            &format!("non traités — arrêt demandé : {}", names.join(", ")),
+                            130,
+                        ),
+                        10.5,
+                        ui::MUTED,
+                    );
+                }
             });
+            if dismiss {
+                self.last_result = None;
+            }
+            if undo_batch {
+                self.start_undo(res.moved_ids.clone());
+            }
             ui.add_space(10.0);
+        }
+
+        if let Some(plan) = self.frozen_plan.clone() {
+            if self.active_job.is_none() && !self.plan_in_progress {
+                let selected = self.plan_selected_count();
+                let stale = self.plan_is_stale();
+                ui::card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui::label(
+                                ui,
+                                if stale {
+                                    "plan de tri · les règles ont changé — ré-analyser"
+                                } else {
+                                    "plan de tri prêt"
+                                },
+                                13.0,
+                                ui::TEXT,
+                            );
+                            ui::label(
+                                ui,
+                                format!(
+                                    "{} fichier(s) à déplacer dans le plan · {} coché(s) · rien n'est déplacé sans votre validation",
+                                    plan.moves.len(),
+                                    selected
+                                ),
+                                10.5,
+                                ui::MUTED,
+                            );
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui::button(ui, "ouvrir le plan", BtnKind::Secondary, 30.0).clicked()
+                            {
+                                self.set_screen(Screen::Plan);
+                            }
+                        });
+                    });
+                });
+                ui.add_space(10.0);
+            }
         }
 
         ui.add_space(14.0);
@@ -456,7 +659,7 @@ impl ColdSortApp {
             }
         });
         if go_history {
-            self.set_screen(Screen::History);
+            self.set_screen(Screen::Journal);
         }
     }
 
