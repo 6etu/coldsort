@@ -30,8 +30,10 @@ const HEADER_H: f32 = 56.0;
 const FOOTER_H: f32 = 28.0;
 const PAGE_MARGIN: f32 = 32.0;
 const MAX_CONTENT_W: f32 = 1320.0;
-/// Taille de page du journal (le reste se charge via « charger plus »).
+/// Taille de page du journal (le reste se charge via « afficher plus »).
 const JOURNAL_PAGE: usize = 200;
+/// Plafond d'affichage du journal : au-delà, on demande d'affiner les filtres.
+const JOURNAL_PAGE_CAP: usize = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -389,6 +391,15 @@ struct UndoFeedback {
     message: String,
 }
 
+#[derive(Clone, Debug)]
+struct JournalFilterCache {
+    revision: u64,
+    query: String,
+    method: Option<Method>,
+    status: Option<Status>,
+    indices: Vec<usize>,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum TargetAction {
     Edit(usize),
@@ -477,6 +488,10 @@ pub struct ColdSortApp {
     filter_method: Option<Method>,
     filter_status: Option<Status>,
     selected: HashSet<i64>,
+    /// Révision des entrées de l'historique (incrémentée à chaque rechargement).
+    entries_revision: u64,
+    /// Cache du filtre du journal (invalidé par révision ou changement de filtre).
+    journal_filter_cache: Option<JournalFilterCache>,
     /// Nom saisi dans la carte « tester une règle » (écran règles, nom seul).
     rule_test_name: String,
 
@@ -629,6 +644,8 @@ impl ColdSortApp {
             filter_method: None,
             filter_status: None,
             selected: HashSet::new(),
+            entries_revision: 0,
+            journal_filter_cache: None,
             rule_test_name: if demo {
                 "facture_edf_janvier_2026.pdf".to_string()
             } else {
@@ -668,10 +685,65 @@ impl ColdSortApp {
     }
 
     fn set_screen(&mut self, screen: Screen) {
+        if self.screen == Screen::Reglages && screen != Screen::Reglages {
+            self.commit_pending_intervals();
+        }
         if self.screen == Screen::Plan && screen != Screen::Plan {
             self.plan_run_real = None;
         }
         self.screen = screen;
+    }
+
+    /// Applique les intervalles saisis dans les champs (commit au blur/Entrée,
+    /// et aussi à la sortie de l'écran réglages ou à la fermeture).
+    fn commit_pending_intervals(&mut self) {
+        let mut changed = false;
+        if let Ok(v) = self.watch_interval_text.trim().parse::<u64>() {
+            if (1..=3600).contains(&v) && v != self.settings.watch_interval_secs {
+                self.settings.watch_interval_secs = v;
+                changed = true;
+            }
+        }
+        if let Ok(v) = self.settle_text.trim().parse::<u64>() {
+            if v <= 120 && v != self.settings.settle_secs {
+                self.settings.settle_secs = v;
+                changed = true;
+            }
+        }
+        if changed {
+            self.mark_dirty();
+            self.sync_runtime();
+        }
+    }
+
+    /// Indices filtrés du journal, mémoïsés tant que la révision des entrées et
+    /// les critères de filtre n'ont pas changé.
+    fn journal_filter_indices(&mut self) -> Vec<usize> {
+        let fresh = self.journal_filter_cache.as_ref().is_some_and(|c| {
+            c.revision == self.entries_revision
+                && c.query == self.filter_text
+                && c.method == self.filter_method
+                && c.status == self.filter_status
+        });
+        if !fresh {
+            let indices = widgets::filter_entry_indices(
+                &self.entries,
+                &self.filter_text,
+                self.filter_method,
+                self.filter_status,
+            );
+            self.journal_filter_cache = Some(JournalFilterCache {
+                revision: self.entries_revision,
+                query: self.filter_text.clone(),
+                method: self.filter_method,
+                status: self.filter_status,
+                indices,
+            });
+        }
+        self.journal_filter_cache
+            .as_ref()
+            .map(|c| c.indices.clone())
+            .unwrap_or_default()
     }
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
@@ -725,6 +797,8 @@ impl ColdSortApp {
 
     fn refresh_history(&mut self) {
         self.entries = self.history.all().unwrap_or_default();
+        self.entries_revision = self.entries_revision.wrapping_add(1);
+        self.journal_filter_cache = None;
         self.daily_counts = self.history.daily_counts(7).unwrap_or_default();
         let mut s = self.history.stats().unwrap_or_default();
         s.pending = if self.demo {

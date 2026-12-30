@@ -300,32 +300,55 @@ pub(super) fn filter_entries<'a>(
     let q = normalize_text(query);
     entries
         .iter()
-        .filter(|e| {
-            if let Some(m) = method {
-                if e.method != m {
-                    return false;
-                }
-            }
-            if let Some(s) = status {
-                if e.status != s {
-                    return false;
-                }
-            }
-            if q.is_empty() {
-                return true;
-            }
-            let hay = normalize_text(&format!(
-                "{} {} {} {} {} {}",
-                e.file_name,
-                e.source_dir,
-                e.dest_dir,
-                e.dest_path,
-                e.explanation,
-                e.method.label_fr()
-            ));
-            hay.contains(&q)
-        })
+        .filter(|e| entry_matches_filter(e, &q, method, status))
         .collect()
+}
+
+/// Indices des entrées qui passent le filtre courant (pour le cache du journal).
+pub(super) fn filter_entry_indices(
+    entries: &[HistoryEntry],
+    query: &str,
+    method: Option<Method>,
+    status: Option<Status>,
+) -> Vec<usize> {
+    let q = normalize_text(query);
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| entry_matches_filter(e, &q, method, status))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn entry_matches_filter(
+    e: &HistoryEntry,
+    q: &str,
+    method: Option<Method>,
+    status: Option<Status>,
+) -> bool {
+    if let Some(m) = method {
+        if e.method != m {
+            return false;
+        }
+    }
+    if let Some(s) = status {
+        if e.status != s {
+            return false;
+        }
+    }
+    if q.is_empty() {
+        return true;
+    }
+    let hay = normalize_text(&format!(
+        "{} {} {} {} {} {}",
+        e.file_name,
+        e.source_dir,
+        e.dest_dir,
+        e.dest_path,
+        e.explanation,
+        e.method.label_fr()
+    ));
+    hay.contains(q)
 }
 
 pub(super) fn save_color_image(image: &egui::ColorImage, path: &Path) -> Result<(), String> {

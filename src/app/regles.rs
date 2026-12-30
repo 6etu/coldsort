@@ -31,7 +31,7 @@ impl ColdSortApp {
         let mut add_clicked = false;
         let mut action: Option<TargetAction> = None;
         let total = self.settings.targets.len();
-        let warnings = target_warnings(&self.settings);
+        let warnings = global_warnings(&self.settings);
         ui::card_frame().show(ui, |ui| {
             ui.set_width(inner_w);
             ui.horizontal(|ui| {
@@ -50,16 +50,7 @@ impl ColdSortApp {
                     action = Some(a);
                 }
                 // Avertissements propres à la cible, juste sous sa ligne dans la carte.
-                let mut own = local_target_warnings(target);
-                if target.name.trim().is_empty()
-                    || target.path.to_string_lossy().trim().is_empty()
-                {
-                    own.insert(
-                        0,
-                        "dossier cible sans nom ou sans chemin — à compléter, désactivé"
-                            .to_string(),
-                    );
-                }
+                let own = target_row_warnings(&self.settings, idx, target);
                 for w in &own {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -406,30 +397,32 @@ pub(super) fn local_target_warnings(t: &TargetFolder) -> Vec<String> {
     out
 }
 
-/// Avertissements non bloquants affichés en tête de la liste des règles.
-fn target_warnings(settings: &Settings) -> Vec<String> {
+/// Avertissements propres à une cible (affichés sous sa ligne dans la carte).
+fn target_row_warnings(settings: &Settings, i: usize, t: &TargetFolder) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for (i, t) in settings.targets.iter().enumerate() {
-        let name = if t.name.trim().is_empty() {
-            format!("dossier cible n°{}", i + 1)
-        } else {
-            format!("« {} »", t.name.trim())
-        };
-        if t.name.trim().is_empty() || t.path.to_string_lossy().trim().is_empty() {
-            out.push(format!(
-                "{name} sans nom ou sans chemin : cible vide, désactivée et ignorée"
-            ));
-        }
-        out.extend(local_target_warnings(t));
-        if !t.enabled
-            && t.kind == FolderKind::Divers
-            && settings.fallback_mode == FallbackMode::Divers
-        {
-            out.push(format!(
-                "{name} est désactivé alors qu'il reçoit le repli « dossier Divers » — les fichiers sans règle iront dans le dossier non trié"
-            ));
-        }
+    let name = if t.name.trim().is_empty() {
+        format!("dossier cible n°{}", i + 1)
+    } else {
+        format!("« {} »", t.name.trim())
+    };
+    if t.name.trim().is_empty() || t.path.to_string_lossy().trim().is_empty() {
+        out.push(format!(
+            "{name} sans nom ou sans chemin : cible vide, désactivée et ignorée"
+        ));
     }
+    out.extend(local_target_warnings(t));
+    if !t.enabled && t.kind == FolderKind::Divers && settings.fallback_mode == FallbackMode::Divers
+    {
+        out.push(format!(
+            "{name} est désactivé alors qu'il reçoit le repli « dossier Divers » — les fichiers sans règle iront dans le dossier non trié"
+        ));
+    }
+    out
+}
+
+/// Avertissements globaux (repli sans cible appropriée), affichés sous la carte.
+fn global_warnings(settings: &Settings) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     if settings.fallback_mode == FallbackMode::Divers && settings.divers_target().is_none() {
         let any_divers = settings
             .targets
@@ -442,6 +435,17 @@ fn target_warnings(settings: &Settings) -> Vec<String> {
             );
         }
     }
+    out
+}
+
+/// Tous les avertissements (par cible puis globaux), pour les tests et usages agrégés.
+#[cfg(test)]
+fn target_warnings(settings: &Settings) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (i, t) in settings.targets.iter().enumerate() {
+        out.extend(target_row_warnings(settings, i, t));
+    }
+    out.extend(global_warnings(settings));
     out
 }
 

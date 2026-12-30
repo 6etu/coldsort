@@ -218,25 +218,29 @@ impl ColdSortApp {
         let mut load_more_clicked = false;
         let total_count = self.entries.len();
 
-        // Filtrage unique, sans cloner : des références aux entrées de l'historique.
-        let filtered: Vec<&HistoryEntry> = filter_entries(
-            &self.entries,
-            &self.filter_text,
-            self.filter_method,
-            self.filter_status,
-        );
+        // Filtrage mémoïsé (cache invalidé sur révision des entrées ou filtre modifié),
+        // sans cloner les entrées : des références vers l'historique.
+        let indices = self.journal_filter_indices();
+        let filtered: Vec<&HistoryEntry> = indices
+            .iter()
+            .filter_map(|&i| self.entries.get(i))
+            .collect();
         let filtered_count = filtered.len();
+        let page_limit = self.journal_limit.clamp(JOURNAL_PAGE, JOURNAL_PAGE_CAP);
+        let shown_count = filtered_count.min(page_limit);
+        let remaining = filtered_count - shown_count;
         let filter_active = !self.filter_text.trim().is_empty()
             || self.filter_method.is_some()
             || self.filter_status.is_some();
+        // La sélection est bornée aux lignes réellement affichées (page courante)
+        // et purgée des identifiants qui ne sont plus visibles.
         let undoable_visible: Vec<i64> = filtered
             .iter()
+            .take(shown_count)
             .filter(|e| e.is_undoable())
             .map(|e| e.id)
             .collect();
         let undoable_set: HashSet<i64> = undoable_visible.iter().copied().collect();
-        // La sélection est bornée aux lignes filtrées annulables et purgée des
-        // identifiants qui ne sont plus visibles.
         self.selected.retain(|id| undoable_set.contains(id));
         let selected_undoable: Vec<i64> = undoable_visible
             .iter()
@@ -535,11 +539,6 @@ impl ColdSortApp {
         }
         ui.add_space(10.0);
 
-        let total_filtered = filtered.len();
-        let limit = self.journal_limit.max(JOURNAL_PAGE);
-        let shown_count = total_filtered.min(limit);
-        let remaining = total_filtered.saturating_sub(shown_count);
-
         let table_h = (ui.available_height() - 4.0).max(260.0);
         let selected_snapshot = self.selected.clone();
         let expanded_id = self.history_expanded;
@@ -624,7 +623,7 @@ impl ColdSortApp {
                             );
                         },
                     );
-                } else if total_filtered == 0 {
+                } else if filtered_count == 0 {
                     let empty_h = (table_h - 110.0).max(160.0);
                     ui.allocate_ui_with_layout(
                         vec2(inner_w, empty_h),
@@ -899,19 +898,32 @@ impl ColdSortApp {
                                     ui::label(
                                         ui,
                                         &format!(
-                                            "affichage de {shown_count} sur {total_filtered} décisions"
+                                            "affichage de {shown_count} sur {filtered_count} décisions"
                                         ),
                                         10.5,
                                         ui::MUTED,
                                     );
-                                    let more_label = format!(
-                                        "afficher plus · {} restant{}",
-                                        remaining,
-                                        accord_s(remaining)
-                                    );
-                                    if ui::button_small(ui, &more_label, BtnKind::Ghost).clicked()
-                                    {
-                                        load_more_clicked = true;
+                                    if page_limit < JOURNAL_PAGE_CAP {
+                                        let more_label = format!(
+                                            "afficher plus · {} restant{}",
+                                            remaining,
+                                            accord_s(remaining)
+                                        );
+                                        if ui::button_small(ui, &more_label, BtnKind::Ghost)
+                                            .clicked()
+                                        {
+                                            load_more_clicked = true;
+                                        }
+                                    } else {
+                                        ui::label(
+                                            ui,
+                                            &format!(
+                                                "affichage limité à {JOURNAL_PAGE_CAP} lignes — {} de plus : affinez ou réinitialisez les filtres",
+                                                remaining
+                                            ),
+                                            10.5,
+                                            ui::MUTED,
+                                        );
                                     }
                                 });
                             }
@@ -954,7 +966,7 @@ impl ColdSortApp {
             self.undo_confirm = Some(selected_undoable);
         }
         if load_more_clicked {
-            self.journal_limit = limit + JOURNAL_PAGE;
+            self.journal_limit = (page_limit + JOURNAL_PAGE).min(JOURNAL_PAGE_CAP);
         }
         if let Some(id) = undo_id {
             self.start_undo(vec![id]);
