@@ -24,7 +24,7 @@ use std::time::Duration;
 #[cfg(any(windows, target_os = "linux"))]
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 #[cfg(any(windows, target_os = "linux"))]
-use tray_icon::{Icon, MouseButton, Rect, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tray_icon::{Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -131,8 +131,8 @@ impl TrayManager {
         let forward_thread = thread::Builder::new()
             .name("coldsort-tray-forward".to_string())
             .spawn(move || {
-                use crossbeam_channel::{select, ticks};
-                let tick = ticks(Duration::from_millis(200));
+                use crossbeam_channel::{select, tick};
+                let tick = tick(Duration::from_millis(200));
                 loop {
                     if stop_fwd.load(Ordering::Relaxed) {
                         break;
@@ -287,7 +287,7 @@ fn app_icon() -> Result<Icon, tray_icon::BadIcon> {
 mod tests {
     use super::*;
     use tray_icon::menu::MenuId;
-    use tray_icon::{dpi::PhysicalPosition, MouseButtonState};
+    use tray_icon::{dpi::PhysicalPosition, MouseButtonState, Rect};
 
     fn tray_id() -> tray_icon::TrayIconId {
         tray_icon::TrayIconId::new("coldsort-test")
