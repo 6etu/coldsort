@@ -77,12 +77,39 @@ impl Screen {
     }
 }
 
+/// Taille minimale de la fenêtre (et des captures).
+pub const WINDOW_MIN_SIZE: (f32, f32) = (1120.0, 700.0);
+/// Taille par défaut de la fenêtre au lancement.
+pub const WINDOW_DEFAULT_SIZE: (f32, f32) = (1360.0, 850.0);
+
+/// Parse `--window-size <LxH>` ; borne la taille au minimum 1120×700.
+pub fn parse_window_size(raw: &str) -> Result<(f32, f32), String> {
+    let text = raw.trim().to_ascii_lowercase();
+    let (w_raw, h_raw) = text
+        .split_once('x')
+        .ok_or_else(|| format!("taille invalide « {raw} » (format attendu : LxH, ex. 1280x800)"))?;
+    let parse_dim = |s: &str, nom: &str| -> Result<f32, String> {
+        let v: f32 = s
+            .trim()
+            .parse()
+            .map_err(|_| format!("{nom} invalide dans « {raw} » (nombre attendu)"))?;
+        if !v.is_finite() || v <= 0.0 {
+            return Err(format!("{nom} invalide dans « {raw} » (positif attendu)"));
+        }
+        Ok(v)
+    };
+    let w = parse_dim(w_raw, "largeur")?;
+    let h = parse_dim(h_raw, "hauteur")?;
+    Ok((w.max(WINDOW_MIN_SIZE.0), h.max(WINDOW_MIN_SIZE.1)))
+}
+
 #[derive(Clone, Debug)]
 pub struct AppOptions {
     pub demo: bool,
     pub initial_screen: Screen,
     pub screenshot: Option<(Screen, PathBuf)>,
     pub data_dir: Option<PathBuf>,
+    pub window_size: (f32, f32),
 }
 
 impl Default for AppOptions {
@@ -92,6 +119,7 @@ impl Default for AppOptions {
             initial_screen: Screen::Trier,
             screenshot: None,
             data_dir: None,
+            window_size: WINDOW_DEFAULT_SIZE,
         }
     }
 }
@@ -1409,5 +1437,19 @@ mod tests {
         // Tolérance casse/espaces, inconnus rejetés.
         assert_eq!(Screen::parse("  Trier "), Some(Screen::Trier));
         assert_eq!(Screen::parse("inconnu"), None);
+    }
+
+    #[test]
+    fn parse_window_size_borne_et_rejette() {
+        assert_eq!(parse_window_size("1280x800"), Ok((1280.0, 800.0)));
+        assert_eq!(parse_window_size(" 1600X1000 "), Ok((1600.0, 1000.0)));
+        // Borné au minimum de la fenêtre (1120×700).
+        assert_eq!(parse_window_size("800x500"), Ok((1120.0, 700.0)));
+        assert_eq!(parse_window_size("1120x900"), Ok((1120.0, 900.0)));
+        assert!(parse_window_size("1280").is_err());
+        assert!(parse_window_size("1280*800").is_err());
+        assert!(parse_window_size("0x800").is_err());
+        assert!(parse_window_size("1280x-5").is_err());
+        assert!(parse_window_size("large x haut").is_err());
     }
 }

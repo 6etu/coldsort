@@ -5,7 +5,7 @@
 watched_folder = "C:/Users/Teo/Downloads"
 create_missing_targets = true
 simulation_default = true
-confirm_before_move = true
+confirm_before_move = true             # historique, conservé pour compatibilité : sans effet (le tri manuel passe par la revue du plan)
 continuous_watch = true
 launch_at_startup = false              # lancer ColdSort à chaque ouverture de session
 rename_conflicts = true
@@ -19,7 +19,8 @@ unsorted_folder = "C:/Users/Teo/Downloads/ColdSort/Non trié"
 watch_interval_secs = 3
 settle_secs = 2
 
-# IA locale Ollama — désactivée par défaut, adresse locale uniquement, aucun envoi cloud.
+# Ancienne section [ai] (IA locale Ollama retirée de ColdSort) :
+# lue et ignorée, conservée pour la compatibilité des anciens fichiers.
 [ai]
 enabled = false
 endpoint = "http://localhost:11434"
@@ -118,7 +119,7 @@ enabled = true
 # Exemple de règle explicite prioritaire (décommentez pour l'essayer) :
 # [[targets]]
 # name = "Factures EDF"
-# path = "C:/Users/Teo/Downloads/ColdSort/Documents/Factures EDF"
+# path = "C:/Users/Teo/Downloads/ColdSort/Documents/Factures"
 # kind = "documents"
 # extensions = ["pdf"]
 # keywords = ["edf", "électricité"]

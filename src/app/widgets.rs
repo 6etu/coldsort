@@ -27,19 +27,22 @@ pub(super) fn field_label(ui: &mut Ui, text: &str) {
 
 pub(super) fn toggle_option(ui: &mut Ui, value: &mut bool, label: &str, hint: &str) -> bool {
     let mut changed = false;
-    ui.spacing_mut().item_spacing.x = 8.0;
-    if ui::toggle_switch(ui, value, true) {
-        changed = true;
-    }
-    let resp = ui.add(egui::Label::new(ui::mono(label, 11.5, ui::TEXT_SOFT)).sense(Sense::click()));
-    if resp.clicked() {
-        *value = !*value;
-        changed = true;
-    }
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.on_hover_text(hint);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if ui::toggle_switch(ui, value, true) {
+            changed = true;
+        }
+        let resp =
+            ui.add(egui::Label::new(ui::mono(label, 11.5, ui::TEXT_SOFT)).sense(Sense::click()));
+        if resp.clicked() {
+            *value = !*value;
+            changed = true;
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        resp.on_hover_text(hint);
+    });
     changed
 }
 

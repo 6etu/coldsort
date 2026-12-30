@@ -486,7 +486,7 @@ impl ColdSortApp {
                 Frame::new()
                     .fill(ui::INPUT_BG)
                     .stroke(Stroke::new(1.0_f32, ui::BORDER))
-                    .corner_radius(6.0)
+                    .corner_radius(2.0)
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());

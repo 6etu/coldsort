@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use coldsort::app::{AppOptions, ColdSortApp, Screen};
+use coldsort::app::{parse_window_size, AppOptions, ColdSortApp, Screen};
 use eframe::egui;
 use std::path::PathBuf;
 
@@ -11,6 +11,7 @@ Usage : coldsort [options]\n\n\
 Options :\n  \
   --demo                       lance l'interface avec des données de démonstration (aucune action réelle)\n  \
   --screen <écran>             écran initial : trier, plan, regles, journal ou reglages (alias : dashboard, configuration, historique)\n  \
+  --window-size <LxH>          taille de la fenêtre au lancement (défaut : 1360x850, minimum : 1120x700)\n  \
   --data-dir <dossier>         répertoire de données (par défaut : %APPDATA%\\ColdSort)\n  \
   --screenshot <écran> <png>   capture réelle de l'interface en mode démo puis quitte\n  \
   --version                    affiche la version\n  \
@@ -50,6 +51,22 @@ fn main() -> eframe::Result<()> {
                 opts.data_dir = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
+            "--window-size" => {
+                if i + 1 >= args.len() {
+                    eprintln!(
+                        "coldsort: --window-size attend une taille LxH (ex. 1280x800, minimum 1120x700)"
+                    );
+                    std::process::exit(2);
+                }
+                match parse_window_size(&args[i + 1]) {
+                    Ok(size) => opts.window_size = size,
+                    Err(e) => {
+                        eprintln!("coldsort: --window-size {e}");
+                        std::process::exit(2);
+                    }
+                }
+                i += 2;
+            }
             "--screenshot" => {
                 if i + 2 >= args.len() {
                     eprintln!("coldsort: --screenshot attend un écran et un fichier PNG");
@@ -83,7 +100,7 @@ fn main() -> eframe::Result<()> {
     }
 
     let viewport = egui::ViewportBuilder::default()
-        .with_inner_size(egui::vec2(1360.0, 850.0))
+        .with_inner_size(egui::vec2(opts.window_size.0, opts.window_size.1))
         .with_min_inner_size(egui::vec2(1120.0, 700.0))
         .with_title("coldsort")
         .with_app_id("coldsort");

@@ -45,6 +45,8 @@ pub fn apply_theme(ctx: &egui::Context) {
     style.spacing.scroll.floating = true;
     style.spacing.scroll.floating_allocated_width = 0.0;
     style.spacing.scroll.dormant_background_opacity = 0.0;
+    // Barre de défilement visible au repos sur tous les écrans (journal, règles, réglages, plan).
+    style.spacing.scroll.dormant_handle_opacity = 0.55;
 
     let mut v = egui::Visuals::dark();
     v.dark_mode = true;
