@@ -317,7 +317,7 @@ impl ColdSortApp {
                     ui.add_space(3.0);
                     ui::label(
                         ui,
-                        "types MIME : ex. application/pdf, image/* — * remplace n'importe quelle suite de caractères · taille : 0 = pas de limite, bornes en Mo",
+                        "types MIME (type technique du fichier, ex. application/pdf, image/*) — * remplace n'importe quelle suite de caractères · taille : 0 = pas de limite, bornes en Mo",
                         10.0,
                         ui::MUTED,
                     );

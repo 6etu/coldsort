@@ -147,7 +147,7 @@ impl ColdSortApp {
                 "renommer en cas de conflit",
                 "ajoute « (1) », « (2) »… au lieu d'écraser",
                 "activé : en cas de conflit de nom, le fichier est renommé « (1) », « (2) »… — aucun fichier n'est écrasé.",
-                "désactivé : en cas de conflit de nom, le déplacement échoue et le fichier reste en place (aucun écrasement).",
+                "désactivé : en cas de conflit de nom, le fichier est ignoré et reste en place (aucun écrasement).",
             ) {
                 options_changed = true;
             }

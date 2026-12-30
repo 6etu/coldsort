@@ -8,20 +8,32 @@ const MOIS_FR: [&str; 12] = [
     "déc.",
 ];
 
-/// Format court lisible : « 18 déc. 2026 18:31 » (année incluse, sans découpe d'octets).
+/// Format court lisible : « 18 déc. 18:31 », avec l'année seulement si elle
+/// diffère de l'année courante. Parsing par chrono (aucune découpe d'octets).
 fn format_date_courte(ts: &str) -> String {
     let trimmed = ts.trim();
     let parsed = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M"));
     match parsed {
-        Ok(dt) => format!(
-            "{} {} {} {:02}:{:02}",
-            dt.day(),
-            MOIS_FR[(dt.month() - 1) as usize],
-            dt.year(),
-            dt.hour(),
-            dt.minute()
-        ),
+        Ok(dt) => {
+            let current_year = chrono::Local::now().year();
+            let month = MOIS_FR
+                .get((dt.month().saturating_sub(1)) as usize)
+                .copied()
+                .unwrap_or("");
+            if dt.year() == current_year {
+                format!("{} {} {:02}:{:02}", dt.day(), month, dt.hour(), dt.minute())
+            } else {
+                format!(
+                    "{} {} {} {:02}:{:02}",
+                    dt.day(),
+                    month,
+                    dt.year(),
+                    dt.hour(),
+                    dt.minute()
+                )
+            }
+        }
         Err(_) => trimmed.to_string(),
     }
 }
@@ -147,20 +159,26 @@ fn render_history_detail(ui: &mut Ui, e: &HistoryEntry) -> DetailSignals {
                 },
             );
             ui.add_space(8.0);
+            let has_dest = !e.dest_path.is_empty();
+            let copy_label = if has_dest {
+                "copier le chemin"
+            } else {
+                "copier le chemin source"
+            };
+            let copy_hint = if has_dest {
+                "le chemin copié est celui de destination"
+            } else {
+                "le chemin copié est celui de la source (aucune destination enregistrée)"
+            };
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if ui::button_small(ui, "ouvrir la destination", BtnKind::Ghost).clicked() {
                     sig.open = true;
                 }
-                if ui::button_small(ui, "copier le chemin", BtnKind::Ghost).clicked() {
+                if ui::button_small(ui, copy_label, BtnKind::Ghost).clicked() {
                     sig.copy = true;
                 }
-                ui::label(
-                    ui,
-                    "le chemin copié est celui de destination",
-                    10.0,
-                    ui::MUTED,
-                );
+                ui::label(ui, copy_hint, 10.0, ui::MUTED);
             });
         });
     sig
@@ -449,7 +467,7 @@ impl ColdSortApp {
                 ui.add_space(4.0);
                 ui::label(ui, &fb.message, 11.5, ui::TEXT_SOFT);
                 ui.add_space(4.0);
-                for name in fb.successes.iter().take(6) {
+                for (_, name) in fb.successes.iter().take(6) {
                     ui::label(
                         ui,
                         format!("[ok] {name} — remis à son emplacement d'origine"),
@@ -658,6 +676,13 @@ impl ColdSortApp {
                                 } else if hovered {
                                     ui.painter().rect_filled(row_rect, 0.0, ui::ROW_HOVER);
                                 }
+                                // Interagit avant les widgets enfants pour que case,
+                                // boutons et détail gardent la priorité du clic.
+                                let row_click = ui.interact(
+                                    row_rect,
+                                    ui.id().with(("hist_row", e.id)),
+                                    Sense::click(),
+                                );
                                 let _ = ui.allocate_ui_with_layout(
                                     vec2(inner_w, 44.0),
                                     Layout::left_to_right(Align::Center),
@@ -845,11 +870,6 @@ impl ColdSortApp {
                                         });
                                     },
                                 );
-                                let row_click = ui.interact(
-                                    row_rect,
-                                    ui.id().with(("hist_row", e.id)),
-                                    Sense::click(),
-                                );
                                 if row_click.double_clicked() {
                                     open_id = Some(e.id);
                                 }
@@ -982,15 +1002,19 @@ mod tests {
 
     #[test]
     fn date_courte_francaise() {
+        let current_year = chrono::Local::now().year();
         assert_eq!(
-            format_date_courte("2026-12-18 18:31:05"),
-            "18 déc. 2026 18:31"
+            format_date_courte(&format!("{current_year}-12-18 18:31:05")),
+            "18 déc. 18:31"
         );
+        let old_year = current_year - 1;
         assert_eq!(
-            format_date_courte("2026-01-08 09:05:00"),
-            "8 janv. 2026 09:05"
+            format_date_courte(&format!("{old_year}-01-08 09:05:00")),
+            format!("8 janv. {old_year} 09:05")
         );
         assert_eq!(format_date_courte("illisible"), "illisible");
+        // Horodatage non ASCII / invalide : aucun panic, retour tel quel.
+        assert_eq!(format_date_courte("2026-éà-18 99:99"), "2026-éà-18 99:99");
     }
 
     #[test]

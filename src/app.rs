@@ -356,7 +356,7 @@ struct SortResult {
 struct UndoFeedback {
     restored: usize,
     failed: usize,
-    successes: Vec<String>,
+    successes: Vec<(i64, String)>,
     failures: Vec<(String, String)>,
     message: String,
 }

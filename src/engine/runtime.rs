@@ -8,8 +8,8 @@ use notify::{RecursiveMode, Watcher};
 pub struct UndoReport {
     pub restored: usize,
     pub failed: usize,
-    /// Fichiers réellement restaurés (nom d'origine).
-    pub successes: Vec<String>,
+    /// Fichiers réellement restaurés : (id d'historique, nom).
+    pub successes: Vec<(i64, String)>,
     /// Échec par fichier : (nom du fichier, raison en français).
     pub failures: Vec<(String, String)>,
     /// Résumé lisible calculé à la fin (restauration/échecs).
@@ -156,7 +156,7 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
         };
         let _ = append_log(ctx.log_path, &undo_entry, "annulé");
         report.restored += 1;
-        report.successes.push(name);
+        report.successes.push((entry.id, name));
     }
     report.message = report.summary();
     report

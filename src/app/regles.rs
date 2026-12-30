@@ -49,6 +49,27 @@ impl ColdSortApp {
                 if let Some(a) = render_target_row(ui, idx, target, total) {
                     action = Some(a);
                 }
+                // Avertissements propres à la cible, juste sous sa ligne dans la carte.
+                let mut own = local_target_warnings(target);
+                if target.name.trim().is_empty()
+                    || target.path.to_string_lossy().trim().is_empty()
+                {
+                    own.insert(
+                        0,
+                        "dossier cible sans nom ou sans chemin — à compléter, désactivé"
+                            .to_string(),
+                    );
+                }
+                for w in &own {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui::label(ui, "[attention]", 10.5, ui::TEXT);
+                        ui.add(egui::Label::new(ui::mono(w, 10.5, ui::TEXT_SOFT)).wrap());
+                    });
+                }
+                if !own.is_empty() {
+                    ui.add_space(4.0);
+                }
             }
             if total == 0 {
                 ui::label(
@@ -137,7 +158,7 @@ impl ColdSortApp {
             let Some((kind, mime)) = test.detected else {
                 ui::label(
                     ui,
-                    "[attention] extension absente ou inconnue : le type réel n'est pas déductible du nom seul — aucune règle ne peut être désignée",
+                    "[attention] extension absente ou inconnue — indiquez un nom complet avec son extension (ex. rapport.pdf) : le type réel n'est pas déductible",
                     11.0,
                     ui::TEXT_SOFT,
                 );
