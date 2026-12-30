@@ -1,201 +1,113 @@
 # coldsort
 
-**tri intelligent, local et réversible du dossier Téléchargements.**
+ColdSort range votre dossier Téléchargements à votre place. Il regarde le contenu réel de chaque fichier, pas seulement son extension, puis il vous propose un plan de tri que vous relisez avant de confirmer. Rien ne bouge sans votre accord, et chaque déplacement peut être annulé.
 
-ColdSort range votre dossier Téléchargements à votre place. Il regarde ce que contient vraiment chaque fichier — pas seulement son extension — prépare un **plan de tri complet** (destination, raison en français, preuves) et, en mode simulation par défaut, ne déplace rien avant que vous ne l'ayez relu et confirmé. Tout est annulable, rien n'est supprimé, rien ne quitte votre machine.
+Application Windows en Rust : un seul exécutable, aucune installation, aucun compte, aucune donnée envoyée sur internet.
 
-Application de bureau Windows, 100 % Rust (egui / eframe) : un seul exécutable, aucune installation, aucun compte, aucune télémétrie, aucune IA.
+## Les écrans
 
-## Les 5 écrans
+Les captures viennent du mode démo (`--demo`). Sur votre machine, vous verrez vos propres fichiers.
 
-Les captures ci-dessous viennent du mode démo (`--demo` / `--screenshot`) : sur votre machine, dossiers et historique sont les vôtres.
+- **Trier** : l'état du tri, les compteurs et le bouton pour lancer une analyse.
+- **Plan** : le détail fichier par fichier, avec la destination proposée et la raison du choix.
+- **Règles** : les dossiers de destination, dans l'ordre où ils sont testés.
+- **Journal** : l'historique de tous les déplacements, avec annulation possible fichier par fichier.
+- **Réglages** : le dossier surveillé et les options de tri.
 
-| écran | capture |
-| --- | --- |
-| **trier** | ![trier](docs/screenshots/trier.png) |
-| **plan** | ![plan](docs/screenshots/plan.png) |
-| **règles** | ![règles](docs/screenshots/regles.png) |
-| **journal** | ![journal](docs/screenshots/journal.png) |
-| **réglages** | ![réglages](docs/screenshots/reglages.png) |
-
-- **trier** — état du tri (simulation, réel durable, surveillance, pause), conséquences des interrupteurs affichées en permanence, compteurs (en attente, analysés, déplacés, espace dégagé, erreurs), un seul bouton primaire (« Analyser maintenant » ou « revoir le plan (N) »), bloc résultat du dernier tri avec « annuler ce tri (N) », derniers fichiers traités, répartition par destination, activité des 7 derniers jours ;
-- **plan** — plan gelé de la dernière analyse, pleine page : résumé chiffré (à déplacer, doublons, ignorés, erreurs, à vérifier), lignes groupées par destination avec raison lisible et preuves repliables, sections doublons / ignorés / erreurs non cochables mais visibles, sélection prudente (décochée pour « à vérifier » et les replis Divers / non trié), tout cocher / ne rien cocher / par groupe, choix ponctuel simulation ou réel sans modifier le réglage durable, exécution avec progression et arrêt entre fichiers, puis retour à `trier` avec le bloc résultat. Sans plan, l'onglet `plan` est visible mais désactivé ;
-- **règles** — dossiers cibles par ordre de priorité (badge numéroté, boutons monter / descendre), règles explicites (mots-clés, type MIME, bornes de taille) marquées « testée en premier », éditeur avec aides et section « avancé » repliable, sous-dossiers par thème réservés au type `documents`, avertissements de cohérence (extension hors type, sous-dossiers hors documents, repli, cible vide, bornes incohérentes), et carte « tester une règle » sur le nom seul (type et MIME déduits de l'extension ; taille et contenu signalés non évaluables) ;
-- **journal** — recherche libre, filtres méthode / statut, pagination par 200 lignes (« afficher plus ») plafonnée à 1000 lignes (au-delà, affinez les filtres), détail dépliable par ligne (« pourquoi ce fichier est là ? », source, destination, méthode, statut, raison d'annulation possible ou impossible), double-clic pour ouvrir dans l'Explorateur, annulation ligne à ligne ou en lot (« remettre à l'origine (N) » avec confirmation, sur les lignes affichées), exports CSV et JSON des résultats filtrés ;
-- **réglages** — dossier surveillé, options de tri (simulation par défaut, surveillance continue, renommer en cas de conflit, détecter les doublons, créer les dossiers manquants), repli (dossier Divers ou dossier non trié), surveillance et intervalles (validation à la sortie du champ, sur Entrée, en quittant l'écran ou à la fermeture ; valeurs invalides refusées et précédentes conservées), démarrage automatique Windows, export / import de configuration ; sauvegarde automatique dans `config.toml`.
+![Écran trier](docs/screenshots/trier.png)
+![Écran plan](docs/screenshots/plan.png)
+![Écran règles](docs/screenshots/regles.png)
+![Écran journal](docs/screenshots/journal.png)
+![Écran réglages](docs/screenshots/reglages.png)
 
 ## Télécharger
 
-[Releases GitHub](https://github.com/6etu/coldsort/releases/latest) — Windows 10/11, 64 bits, CRT statique, rien à installer :
+Dernière version sur la page des [releases GitHub](https://github.com/6etu/coldsort/releases/latest), pour Windows 10 et 11 en 64 bits. Il n'y a rien à installer : téléchargez `coldsort.exe`, placez-le où vous voulez et lancez-le.
 
-- [coldsort.exe](https://github.com/6etu/coldsort/releases/latest/download/coldsort.exe) — exécutable autonome ;
-- [coldsort-windows-x64.zip](https://github.com/6etu/coldsort/releases/latest/download/coldsort-windows-x64.zip) — l'exécutable accompagné de son empreinte ;
-- [coldsort.exe.sha256](https://github.com/6etu/coldsort/releases/latest/download/coldsort.exe.sha256) — empreinte SHA-256 seule.
+La page de release propose aussi un fichier `.zip` (l'exécutable et son empreinte SHA-256) et le fichier `.sha256` seul, si vous voulez vérifier l'intégrité du téléchargement.
 
 ## Premier lancement
 
-1. lit `%APPDATA%\ColdSort\config.toml` (configuration par défaut créée si absente) ;
-2. détecte votre dossier Téléchargements et prépare les dossiers cibles sous `Téléchargements\ColdSort\` — Documents, Images, Vidéos, Audio, Archives, Programmes, Divers ;
-3. ouvre l'historique `%APPDATA%\ColdSort\history.db` ;
-4. démarre en **mode simulation par défaut** : la surveillance analyse et journalise à blanc, rien ne bouge avant votre accord dans le plan.
+1. ColdSort lit votre dossier Téléchargements et crée, dedans, un dossier `ColdSort\` avec les destinations par défaut : Documents, Images, Vidéos, Audio, Archives, Programmes et Divers.
+2. La configuration démarre en mode simulation. La surveillance peut analyser et noter ce qu'elle ferait, mais aucun fichier n'est déplacé avant votre confirmation dans le plan.
+3. Cliquez sur « Analyser maintenant » pour voir une première proposition de tri, puis relisez-la dans le plan.
 
-| fichier (`%APPDATA%\ColdSort\`) | rôle |
-| --- | --- |
-| `config.toml` | configuration complète, lisible et modifiable à la main |
-| `history.db` | historique SQLite des décisions |
-| `decisions.log` | journal texte horodaté de chaque décision |
-| `config.toml.bak` | sauvegarde de secours si la configuration est illisible |
-| `coldsort_historique_*.csv` / `.json` | exports du journal (résultats filtrés) |
-| `config_*.toml` | exports de configuration |
+La fenêtre se ferme avec la croix ? ColdSort reste alors en arrière-plan, dans la zone de notification de Windows. Un clic gauche sur son icône rouvre la fenêtre. Un clic droit ouvre un menu avec « Ouvrir ColdSort » et « Quitter ». Pour arrêter complètement le programme, passez par ce menu.
 
-## Ce que le tri fait vraiment
+## Comment ça marche
 
-Pour chaque fichier de la **racine** du dossier surveillé (les sous-dossiers ne sont pas parcourus) :
+1. **Analyse** : ColdSort examine les fichiers à la racine du dossier surveillé. Il lit les premiers octets pour connaître la vraie nature du fichier, et il extrait le texte des documents (PDF, Word, tableurs, présentations) pour repérer les factures, contrats, CV ou cours.
+2. **Plan** : chaque fichier reçoit une destination, une raison en français et, quand c'est utile, des preuves. Les cas ambigus sont marqués « à vérifier » et décochés par défaut.
+3. **Confirmation** : vous cochez ce que vous acceptez. Vous pouvez aussi choisir, pour ce tri seulement, entre simulation (aucun déplacement) et tri réel. Ce choix ponctuel ne change pas votre réglage durable.
+4. **Tri réel** : les fichiers cochés sont déplacés, un par un. Le résultat s'affiche ensuite sur l'écran Trier, avec un bouton pour annuler tout le tri d'un coup.
+5. **Journal** : chaque décision est enregistrée. Vous pouvez y annuler un déplacement précis, des mois plus tard s'il le faut.
 
-1. **vraie nature** — lecture des premiers octets, sans faire confiance à l'extension : un `.docx` qui contient en réalité un JPEG part dans `Images` ; les ZIP sont inspectés (DOCX, XLSX, PPTX, ODT, EPUB, APK…) ; un fichier vide est classé « fichier vide » (à vérifier) ;
-2. **type de contenu** — document, image, vidéo, audio, archive, programme, code source ;
-3. **contenu des documents** — extraction du texte (PDF, Word, ODT, tableurs, présentations, RTF, HTML) puis score thématique : factures, contrats, CV, cours, reçus, administratif, correspondance, notes ; un thème ambigu reste « à vérifier » ;
-4. **règles explicites** — dossiers cibles dotés de mots-clés, types MIME ou bornes de taille, dans l'ordre de la liste (toujours testées avant les correspondances par extension) ;
-5. **correspondance générique** — d'abord par extension / nature réelle, puis par nature seule si aucune extension ne correspond ;
-6. **repli** — dossier `Divers` ou dossier « non trié » (`fallback_mode = "unsorted"`), toujours signalé « à vérifier ».
+Le classement est fait localement, par des règles que vous pouvez modifier dans l'écran Règles. Il n'y a ni intelligence artificielle, ni appel réseau.
 
-Le classement est **100 % heuristique, local et déterministe** : aucune IA, aucun appel réseau. Les anciennes sections `[ai]` et le champ `confirm_before_move` de `config.toml` sont lus pour compatibilité et ignorés.
+## Sécurité
 
-## Le plan et la confirmation
-
-- « Analyser maintenant » (ou `Ctrl+Entrée` sans plan) lance une analyse en simulation : cette analyse ne modifie rien sur le disque et journalise à blanc. La surveillance automatique, si elle est active en réel durable, peut de son côté continuer à trier. À la fin, le plan s'ouvre (ou reste accessible via l'onglet `plan`) ;
-- le plan est **gelé** : il conserve les règles et le dossier du moment de l'analyse. Si les réglages changent, un bandeau « les règles ont changé — ré-analyser » bloque l'exécution jusqu'à une nouvelle analyse ;
-- vous cochez/décochez les fichiers (par ligne, par destination, tout / rien) ; les lignes « à vérifier » et les replis sont décochés par défaut ;
-- au pied du plan, radio « simulation · aucun déplacement » (rejouer l'analyse à blanc) ou « réel · ce tri seulement » : ce choix est ponctuel et **ne modifie jamais** le réglage durable « simulation par défaut » ; la conséquence est écrite en toutes lettres avant le clic ;
-- l'exécution est progressive et s'arrête proprement entre deux fichiers ; les fichiers restants ne sont ni déplacés ni journalisés ;
-- à la fin, retour à `trier` avec le bloc résultat : déplacés, ignorés, erreurs, non traités, raisons, et « annuler ce tri (N) » pour remettre ces fichiers à leur origine (chaque échec est retiré de la liste à annuler ; le détail fichier par fichier des échecs est visible dans le journal, bloc « dernière annulation ») ;
-- la revue du plan vaut confirmation pour le tri manuel : aucune modale de confirmation générique en plus. La surveillance automatique, si elle est active en réel durable, trie sans revue.
-
-## Sécurité et robustesse
-
-- **aucune suppression**, **aucun écrasement** : en cas de conflit de nom, le fichier est renommé `facture (1).pdf` ; si le renommage automatique est désactivé, il est ignoré et reste en place ;
-- **doublons** identiques (SHA-256) et images visuellement proches (empreinte perceptuelle, limitée aux images ≤ 40 mégapixels) signalés et laissés en place ;
-- **autre disque** : déplacement par copie vérifiée (taille comparée avant la suppression de la source) ; si la copie échoue, la source reste en place ;
-- **fichiers temporaires** (`.crdownload`, `.part`, `.tmp`, `~$…`) et **verrouillés** détectés, ignorés puis retentés ;
-- **arrêt coopératif** entre deux fichiers (tri du plan et passe de surveillance) ;
-- **surveillance continue** : événements système (`notify`) avec repli polling, intervalle et délai de stabilité réglables ; elle est suspendue pendant la revue et l'exécution d'un plan, la pause manuelle restant prioritaire ;
-- **chemins longs** (`\\?\`) et **Unicode** gérés ; un fichier illisible ou corrompu ne bloque pas la passe ;
-- **journalisation** systématique dans SQLite et `decisions.log` ; **aucune télémétrie** ;
-- **barre des tâches** : clic gauche pour rouvrir, clic droit pour le menu « Quitter » ; la croix masque la fenêtre sans quitter ;
-- **démarrage automatique** : entrée dans le registre `Run` de l'utilisateur courant, sans droits d'administrateur, synchronisée après un import de configuration.
+- ColdSort déplace les fichiers, il ne les supprime jamais.
+- En cas de conflit de nom, le fichier est renommé, par exemple `facture (1).pdf`. Rien n'est écrasé.
+- Chaque fichier peut être remis à sa place d'origine depuis le journal, ligne par ligne.
+- Les fichiers en cours de téléchargement ou verrouillés sont ignorés, puis réessayés plus tard.
+- Si le fichier doit changer de disque, il est copié puis vérifié avant que l'original soit retiré. Si la copie échoue, l'original reste en place.
+- Aucune donnée ne quitte votre machine : pas de compte, pas de télémétrie.
 
 ## Raccourcis
 
-- `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` : `trier` / `règles` / `journal` / `réglages` ;
-- `Ctrl+Entrée` : ouvre le plan s'il existe, sinon lance l'analyse (simulation) et bascule sur le plan à la fin — jamais d'exécution directe ;
-- `Ctrl+Maj+Entrée` : analyse en simulation et bascule sur le plan ;
-- `Échap` : quitte l'écran `plan` pour revenir à `trier` (hors opération en cours).
+| Raccourci | Action |
+| --- | --- |
+| `Ctrl+1` à `Ctrl+4` | Aller aux écrans Trier, Règles, Journal, Réglages |
+| `Ctrl+Entrée` | Ouvrir le plan, ou lancer une analyse en simulation qui l'ouvrira |
+| `Ctrl+Maj+Entrée` | Lancer une analyse en simulation et ouvrir le plan |
+| `Échap` | Quitter le plan pour revenir à l'écran Trier |
 
-## Ligne de commande
+## Options en ligne de commande
 
-```text
-coldsort [options]
-
-  --demo                       lance l'interface avec des données de démonstration (aucune action réelle)
-  --screen <écran>             écran initial : trier, plan, regles, journal ou reglages (alias : dashboard, accueil, configuration, historique)
-  --window-size <LxH>          taille de la fenêtre au lancement (défaut : 1360x850, minimum : 1120x700)
-  --data-dir <dossier>         répertoire de données (par défaut : %APPDATA%\ColdSort)
-  --screenshot <écran> <png>   capture réelle de l'interface en mode démo puis quitte
-  --version                    affiche la version
-  --help                       affiche l'aide
-```
-
-L'interface tient à partir de **1120×700** ; `--window-size` est borné à ce minimum.
+| Option | Effet |
+| --- | --- |
+| `--demo` | Lance l'interface avec des données de démonstration |
+| `--screen <écran>` | Écran de départ : `trier`, `plan`, `regles`, `journal` ou `reglages` |
+| `--window-size <LxH>` | Taille de la fenêtre au lancement (défaut 1360x850, minimum 1120x700) |
+| `--data-dir <dossier>` | Dossier des données (défaut : `%APPDATA%\ColdSort`) |
+| `--screenshot <écran> <png>` | Enregistre une capture de l'interface en mode démo, puis quitte |
+| `--version` | Affiche la version |
+| `--help` | Affiche l'aide |
 
 ## Configuration
 
-Exemple complet et commenté : [`examples/config.toml`](examples/config.toml). Tout se règle à l'écran (sauvegarde automatique) ou à la main dans `%APPDATA%\ColdSort\config.toml` — une modification manuelle est relue au redémarrage. Les bornes incohérentes (min > max) sont inversées et les cibles sans nom ou sans chemin sont désactivées au chargement.
+Les réglages se trouvent dans `%APPDATA%\ColdSort\config.toml`. Le fichier est créé au premier lancement si nécessaire, et il est sauvegardé automatiquement dès que vous changez une option à l'écran. Vous pouvez aussi le modifier à la main : il est relu au démarrage suivant.
 
-Extrait :
+Un exemple complet et commenté est fourni dans [`examples/config.toml`](examples/config.toml). En bref, le fichier indique le dossier surveillé, les options de tri (simulation par défaut, surveillance continue, renommage des conflits, détection des doublons) et la liste des dossiers cibles avec leurs extensions, mots-clés et bornes de taille.
 
-```toml
-watched_folder = "C:/Users/Teo/Downloads"
-simulation_default = true
-continuous_watch = true
-rename_conflicts = true
-detect_duplicates = true
-fallback_mode = "divers"        # "divers" ou "unsorted"
-watch_interval_secs = 3
-settle_secs = 2
+Dans le même dossier `%APPDATA%\ColdSort\`, vous trouverez aussi :
 
-[[targets]]
-name = "Documents"
-path = "C:/Users/Teo/Downloads/ColdSort/Documents"
-kind = "documents"              # documents, images, videos, audio, archives, programs, divers, any
-extensions = ["pdf", "docx", "odt", "txt", "xlsx", "pptx", "csv", "epub"]
-keywords = []
-mime_types = []
-min_size_mb = 0.0
-max_size_mb = 0.0
-subfolders = true               # sous-dossiers de thème (Factures, CV, Cours…), réservés au type documents
-enabled = true
-```
-
-Une règle qui porte des mots-clés, des types MIME ou des bornes de taille est évaluée en premier, dans l'ordre de la liste ; une règle n'accepte que les fichiers de sa famille (`kind`). Les conditions de familles différentes se cumulent (ET) ; dans une même liste, une seule valeur suffit (OU).
+| Fichier | Rôle |
+| --- | --- |
+| `config.toml` | Vos réglages, lisibles et modifiables à la main |
+| `history.db` | L'historique des décisions, utilisé par l'écran Journal |
+| `decisions.log` | Un journal texte horodaté de chaque décision |
 
 ## Développement
 
-Prérequis : [Rustup](https://rustup.rs) (stable, édition 2021) ; sous Windows, les Build Tools Visual Studio avec « Développement Desktop en C++ » (éditeur de liens MSVC).
+Prérequis : [Rustup](https://rustup.rs) en version stable, et sous Windows les Build Tools Visual Studio avec « Développement Desktop en C++ ».
 
 ```powershell
 git clone https://github.com/6etu/coldsort.git
 cd coldsort
-cargo build --release     # -> target\release\coldsort.exe
-cargo test --lib          # 79 tests
+cargo build --release   # produit target\release\coldsort.exe
+cargo test --lib        # lance les tests
 ```
 
-CI GitHub Actions :
-
-- `.github/workflows/ci.yml` — `fmt --check`, `build --release`, publication de l'artifact `coldsort.exe`, `test --lib` sur `windows-latest`, à chaque push et pull request ;
-- `.github/workflows/build-windows.yml` — sur push `main`, compile, teste et publie `coldsort.exe`, le zip et le SHA-256 dans la release `v<version>`.
-
-```text
-src/
-├── main.rs            point d'entrée, options CLI, fenêtre eframe
-├── lib.rs             exposition des modules (cœur + application)
-├── ui.rs              thème monochrome, palette, widgets de base
-├── app.rs             état de l'application, événements, raccourcis, options
-├── app/
-│   ├── launch.rs      boucle eframe, sauvegarde à la fermeture
-│   ├── trier.rs       écran trier (bandeau, compteurs, résultat, activité)
-│   ├── plan.rs        écran plan pleine page (revue, exécution annulable)
-│   ├── regles.rs      écran règles (priorités, avertissements, test sur nom)
-│   ├── journal.rs     écran journal (filtres, détail, annulations, exports)
-│   ├── reglages.rs    écran réglages (dossier, options, intervalles, autostart)
-│   ├── modals.rs      modales (import, sélecteur de dossier, confirmations)
-│   └── widgets.rs     widgets partagés (cellules, filtres, image de capture)
-├── demo.rs            jeu de données --demo / --screenshot
-├── model.rs           types partagés, formatage français
-├── config.rs          Settings / TargetFolder (TOML), défauts, normalisation
-├── detector.rs        signatures binaires, inspection ZIP/OOXML, types MIME
-├── extractor.rs       extraction de texte (PDF, DOCX, ODT, PPTX, EPUB, XLSX…)
-├── classifier.rs      scoring thématique, seuil d'ambiguïté
-├── history.rs         historique SQLite, exports CSV / JSON
-├── autostart.rs       entrée Run du démarrage automatique Windows
-├── tray.rs            icône et menu de la barre des tâches
-└── engine.rs          moteur : analyse, déplacement, journal
-    ├── planning.rs    choix de destination (règles, heuristiques, repli)
-    ├── plan.rs        plan gelé : construction en simulation et exécution
-    ├── runtime.rs     workers, annulation, surveillance continue
-    └── tests.rs       tests unitaires du moteur
-```
-
-Le cœur (`detector`, `extractor`, `classifier`, `engine`, `history`, `config`) est indépendant de l'interface graphique et testable seul.
+Le code est rangé ainsi : `src/main.rs` pour le lancement et les options, `src/app/` pour les cinq écrans, `src/engine/` pour le moteur de tri (analyse, plan, déplacements), et les modules `detector`, `extractor`, `classifier`, `history` et `config` pour la reconnaissance des fichiers, l'extraction de texte, le classement, l'historique et les réglages. Le moteur tourne sans interface graphique, ce qui le rend testable à part.
 
 ## Limitations connues
 
-- **racine du dossier surveillé uniquement** : les sous-dossiers existants ne sont pas parcourus, les dossiers cibles ne sont jamais réanalysés ;
-- **extraction de texte** : les PDF scannés et les anciens formats binaires (`.doc` et `.ppt`) n'ont pas de texte et retombent sur les règles et l'extension (les `.xls` sont lus via le moteur tableur) ;
-- **historique** : les déplacements faits à la main ne sont pas suivis ; l'annulation d'une entrée dont le fichier a disparu échoue avec la raison exacte ;
-- **annulation en lot** : la case « tout sélectionner (annulables affichés) », la sélection et « remettre à l'origine (N) » ne portent que sur les lignes filtrées annulables réellement affichées (page courante, 200 lignes par défaut, 1000 au maximum) ;
-- **empreinte visuelle** : au-delà de 40 mégapixels, l'image n'est pas décodée pour l'empreinte perceptuelle ;
-- **statut « annulé »** : une entrée déjà annulée ne peut pas l'être une seconde fois ; le détail du journal l'affiche « déjà annulé » et explique pourquoi.
+- Seuls les fichiers à la racine du dossier surveillé sont triés. Les sous-dossiers existants ne sont pas parcourus.
+- Les PDF scannés (des images de pages) n'ont pas de texte extractible : ColdSort retombe alors sur le nom et l'extension du fichier.
+- Les déplacements faits à la main, hors de ColdSort, ne sont pas suivis. Si un fichier a disparu, son annulation échoue et le journal explique pourquoi.
+- La détection d'images quasi identiques devient plus lente sur les très grandes images, et elle est désactivée au-delà de 40 mégapixels.
 
 ---
 
-*coldsort 0.1.6 — rust · egui · local · aucune donnée envoyée sur internet.*
+*coldsort 0.1.6 : Rust, egui, 100 % local.*
