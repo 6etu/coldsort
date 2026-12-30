@@ -405,6 +405,16 @@ impl Settings {
         let mut s = Self::default_for(PathBuf::from("C:/Users/Teo/Downloads"));
         s.continuous_watch = true;
         s.simulation_default = true;
+        // Règle explicite pour illustrer la priorité, le chip « testée en premier »
+        // et le test sur le nom seul dans la vue règles.
+        let mut factures = TargetFolder::new(
+            "Factures EDF",
+            PathBuf::from("C:/Users/Teo/Downloads/ColdSort/Factures"),
+            FolderKind::Documents,
+        );
+        factures.extensions = vec!["pdf".to_string()];
+        factures.keywords = vec!["facture".to_string(), "edf".to_string()];
+        s.targets.insert(0, factures);
         s
     }
 

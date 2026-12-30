@@ -202,6 +202,7 @@ struct TargetEditor {
     max_size_text: String,
     subfolders: bool,
     enabled: bool,
+    advanced_open: bool,
     error: Option<String>,
 }
 
@@ -227,6 +228,7 @@ impl TargetEditor {
             },
             subfolders: target.subfolders,
             enabled: target.enabled,
+            advanced_open: false,
             error: None,
         }
     }
@@ -260,7 +262,8 @@ impl TargetEditor {
                 .collect(),
             min_size_mb: min,
             max_size_mb: max,
-            subfolders: self.subfolders,
+            // Le moteur ne crée de sous-dossiers par thème que pour les documents.
+            subfolders: self.subfolders && self.kind == FolderKind::Documents,
             enabled: self.enabled,
         })
     }
@@ -415,6 +418,8 @@ pub struct ColdSortApp {
     filter_method: Option<Method>,
     filter_status: Option<Status>,
     selected: HashSet<i64>,
+    /// Nom saisi dans la carte « tester une règle » (écran règles, nom seul).
+    rule_test_name: String,
 
     toast: Option<Toast>,
     startup_warning: Option<String>,
@@ -556,6 +561,11 @@ impl ColdSortApp {
             filter_method: None,
             filter_status: None,
             selected: HashSet::new(),
+            rule_test_name: if demo {
+                "facture_edf_janvier_2026.pdf".to_string()
+            } else {
+                String::new()
+            },
             toast: None,
             startup_warning,
             screenshot,

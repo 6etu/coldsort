@@ -202,6 +202,13 @@ impl ColdSortApp {
                             });
                     });
                 });
+                ui.add_space(4.0);
+                ui::label(
+                    ui,
+                    "type de contenu : verrouille la nature réelle du fichier (un pdf ne peut aller que dans documents, une image que dans images ; « tout contenu » accepte tout) — l'extension seule ne suffit pas à changer ce type",
+                    10.0,
+                    ui::MUTED_2,
+                );
                 ui.add_space(8.0);
                 field_label(ui, "chemin du dossier cible");
                 ui.horizontal(|ui| {
@@ -214,37 +221,144 @@ impl ColdSortApp {
                 ui.add_space(8.0);
                 field_label(ui, "extensions (séparées par des virgules)");
                 ui::text_area(ui, &mut ed.extensions_text, "pdf, docx, odt…", 2, avail);
+                ui.add_space(3.0);
+                ui::label(
+                    ui,
+                    "extensions : le fichier doit finir par l'une d'elles — motifs * et ? acceptés",
+                    10.0,
+                    ui::MUTED_2,
+                );
                 ui.add_space(8.0);
                 field_label(ui, "mots-clés (nom du fichier + texte extrait)");
                 ui::text_area(ui, &mut ed.keywords_text, "facture, edf, électricité…", 2, avail);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let mime_w = avail - 2.0 * 112.0 - 20.0;
-                    ui.vertical(|ui| {
-                        ui.set_width(mime_w);
-                        field_label(ui, "types mime");
-                        ui::text_input(ui, &mut ed.mime_text, "application/pdf, image/*…", mime_w);
-                    });
-                    ui.vertical(|ui| {
-                        ui.set_width(112.0);
-                        field_label(ui, "taille min (mo)");
-                        ui::text_input(ui, &mut ed.min_size_text, "0", 112.0);
-                    });
-                    ui.vertical(|ui| {
-                        ui.set_width(112.0);
-                        field_label(ui, "taille max (mo)");
-                        ui::text_input(ui, &mut ed.max_size_text, "0", 112.0);
-                    });
-                });
+                ui.add_space(3.0);
+                ui::label(
+                    ui,
+                    "mots-clés : cherchés dans le nom du fichier et dans le texte extrait — un seul mot-clé suffit",
+                    10.0,
+                    ui::MUTED_2,
+                );
+                ui.add_space(6.0);
+                ui::label(
+                    ui,
+                    "tous les critères renseignés doivent correspondre (ET) ; dans un critère, une seule valeur suffit (OU)",
+                    10.0,
+                    ui::MUTED_2,
+                );
                 ui.add_space(10.0);
+
+                // Section « avancé » repliable : mime, taille, priorité. Le résumé
+                // reste visible replié pour ne rien cacher silencieusement.
+                let mut summary_parts: Vec<String> = Vec::new();
+                if !ed.mime_text.trim().is_empty() {
+                    summary_parts.push(format!("mime {}", ed.mime_text.trim()));
+                }
+                if !ed.min_size_text.trim().is_empty() {
+                    summary_parts.push(format!("taille min {} Mo", ed.min_size_text.trim()));
+                }
+                if !ed.max_size_text.trim().is_empty() {
+                    summary_parts.push(format!("taille max {} Mo", ed.max_size_text.trim()));
+                }
+                let adv_summary = if summary_parts.is_empty() {
+                    "aucun réglage avancé".to_string()
+                } else {
+                    summary_parts.join(" · ")
+                };
+                let adv_label = format!(
+                    "{} avancé (mime, taille, priorité) — {}",
+                    if ed.advanced_open { "▾" } else { "▸" },
+                    adv_summary
+                );
+                let adv_resp = ui.add(
+                    egui::Label::new(ui::mono(&adv_label, 11.0, ui::TEXT_SOFT))
+                        .sense(Sense::click()),
+                );
+                if adv_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if adv_resp.clicked() {
+                    ed.advanced_open = !ed.advanced_open;
+                }
+                if ed.advanced_open {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let mime_w = avail - 2.0 * 112.0 - 20.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(mime_w);
+                            field_label(ui, "types mime");
+                            ui::text_input(ui, &mut ed.mime_text, "application/pdf, image/*…", mime_w);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(112.0);
+                            field_label(ui, "taille min (mo)");
+                            ui::text_input(ui, &mut ed.min_size_text, "0", 112.0);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(112.0);
+                            field_label(ui, "taille max (mo)");
+                            ui::text_input(ui, &mut ed.max_size_text, "0", 112.0);
+                        });
+                    });
+                    ui.add_space(3.0);
+                    ui::label(
+                        ui,
+                        "types mime : ex. application/pdf, image/* — motifs * acceptés · taille : 0 = pas de limite, bornes en Mo",
+                        10.0,
+                        ui::MUTED_2,
+                    );
+                    let prio = match ed.index {
+                        Some(i) => format!(
+                            "priorité actuelle : n°{} — l'ordre se règle dans la liste avec monter / descendre (la première règle qui correspond gagne)",
+                            i + 1
+                        ),
+                        None => format!(
+                            "ce dossier sera ajouté en fin de liste (priorité n°{}) — l'ordre se règle ensuite avec monter / descendre",
+                            self.settings.targets.len() + 1
+                        ),
+                    };
+                    ui.add_space(3.0);
+                    ui::label(ui, &prio, 10.0, ui::MUTED_2);
+                }
+                ui.add_space(10.0);
+
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;
-                    ui::checkbox_row(ui, &mut ed.subfolders, "sous-dossiers par thème (documents)", true);
+                    let doc_kind = ed.kind == FolderKind::Documents;
+                    let mut sub = ed.subfolders && doc_kind;
+                    if ui::checkbox_row(
+                        ui,
+                        &mut sub,
+                        "sous-dossiers par thème (documents seulement)",
+                        doc_kind,
+                    ) {
+                        ed.subfolders = sub;
+                    }
                     ui::checkbox_row(ui, &mut ed.enabled, "dossier actif", true);
                 });
-                ui.add_space(4.0);
-                ui::label(ui, "0 mo = pas de limite · les critères renseignés se cumulent (ET), les valeurs d'une liste sont alternatives (OU) · motifs * et ? acceptés", 10.0, ui::MUTED_2);
+                if ed.kind != FolderKind::Documents {
+                    ui.add_space(2.0);
+                    ui::label(
+                        ui,
+                        &format!(
+                            "sous-dossiers par thème : disponibles uniquement pour le type documents (type actuel : {})",
+                            ed.kind.label_fr()
+                        ),
+                        10.0,
+                        ui::MUTED_2,
+                    );
+                }
+                // Avertissements visibles même section « avancé » repliée.
+                if let Ok(preview) = ed.build() {
+                    for w in super::regles::local_target_warnings(&preview) {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui::label(ui, "[attention]", 11.0, ui::TEXT);
+                            ui.add(egui::Label::new(ui::mono(&w, 11.0, ui::TEXT_SOFT)).wrap());
+                        });
+                    }
+                }
                 if let Some(err) = &ed.error {
                     ui.add_space(6.0);
                     ui::label(ui, err, 11.0, ui::ACCENT_BRIGHT);

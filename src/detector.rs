@@ -1097,6 +1097,112 @@ fn family_of(kind: FileKind) -> u8 {
     }
 }
 
+/// Nature et type MIME attendus d'après la seule extension, sans lire aucun octet.
+/// Sert au test de règle « sur le nom seul » : jamais un `DetectedFile` inventé.
+/// Dérivé de la même table que `expected_family` / `is_code_ext` / `code_mime`.
+pub fn extension_kind_mime(ext: &str) -> Option<(FileKind, &'static str)> {
+    let e = ext.trim_start_matches('.').to_ascii_lowercase();
+    if e.is_empty() {
+        return None;
+    }
+    if is_code_ext(&e) {
+        return Some((FileKind::SourceCode, code_mime(&e)));
+    }
+    let (kind, mime) = match expected_family(&e)? {
+        0 => (FileKind::Document, document_mime(&e)),
+        1 => (FileKind::Image, image_mime(&e)),
+        2 => (FileKind::Video, video_mime(&e)),
+        3 => (FileKind::Audio, audio_mime(&e)),
+        4 => (FileKind::Archive, archive_mime(&e)),
+        5 => (FileKind::Executable, "application/octet-stream"),
+        _ => return None,
+    };
+    Some((kind, mime))
+}
+
+fn document_mime(ext: &str) -> &'static str {
+    match ext {
+        "pdf" => "application/pdf",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "rtf" => "application/rtf",
+        "txt" => "text/plain",
+        "md" | "markdown" => "text/markdown",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odp" => "application/vnd.oasis.opendocument.presentation",
+        "csv" => "text/csv",
+        "epub" => "application/epub+zip",
+        "ps" => "application/postscript",
+        _ => "application/octet-stream",
+    }
+}
+
+fn image_mime(ext: &str) -> &'static str {
+    match ext {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "heic" | "heif" => "image/heic",
+        "avif" => "image/avif",
+        _ => "application/octet-stream",
+    }
+}
+
+fn video_mime(ext: &str) -> &'static str {
+    match ext {
+        "mp4" | "m4v" => "video/mp4",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "wmv" => "video/x-ms-wmv",
+        "flv" => "video/x-flv",
+        "mpg" | "mpeg" => "video/mpeg",
+        "3gp" => "video/3gpp",
+        "ogv" => "video/ogg",
+        _ => "application/octet-stream",
+    }
+}
+
+fn audio_mime(ext: &str) -> &'static str {
+    match ext {
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "ogg" | "oga" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "wma" => "audio/x-ms-wma",
+        "opus" => "audio/opus",
+        "mid" | "midi" => "audio/midi",
+        _ => "application/octet-stream",
+    }
+}
+
+fn archive_mime(ext: &str) -> &'static str {
+    match ext {
+        "zip" => "application/zip",
+        "rar" => "application/vnd.rar",
+        "7z" => "application/x-7z-compressed",
+        "tar" => "application/x-tar",
+        "gz" | "tgz" => "application/gzip",
+        "bz2" => "application/x-bzip2",
+        "xz" => "application/x-xz",
+        "iso" => "application/x-iso9660-image",
+        "jar" => "application/java-archive",
+        _ => "application/octet-stream",
+    }
+}
+
 fn mismatch_for(ext: &str, kind: FileKind, format: &str) -> Option<String> {
     if ext.is_empty() {
         return None;
@@ -1175,6 +1281,28 @@ mod tests {
         assert_eq!(d.mime, "application/octet-stream");
         assert_eq!(d.format, "empty");
         assert_eq!(d.detail, "fichier vide");
+    }
+
+    #[test]
+    fn extension_seule_donne_nature_et_mime() {
+        assert_eq!(
+            extension_kind_mime("PDF"),
+            Some((FileKind::Document, "application/pdf"))
+        );
+        assert_eq!(
+            extension_kind_mime(".jpg"),
+            Some((FileKind::Image, "image/jpeg"))
+        );
+        assert_eq!(
+            extension_kind_mime("rs"),
+            Some((FileKind::SourceCode, "text/x-rust"))
+        );
+        assert_eq!(
+            extension_kind_mime("exe"),
+            Some((FileKind::Executable, "application/octet-stream"))
+        );
+        assert_eq!(extension_kind_mime("inconnu"), None);
+        assert_eq!(extension_kind_mime(""), None);
     }
 
     #[test]

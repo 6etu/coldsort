@@ -118,6 +118,11 @@ pub(super) fn render_target_row(
     let enabled = target.enabled;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
+        ui::chip(ui, &(idx + 1).to_string(), ui::TEXT_SOFT)
+            .on_hover_text(format!(
+                "priorité {} · les règles sont évaluées dans l'ordre de la liste",
+                idx + 1
+            ));
         ui::chip(ui, target.kind.label_fr(), ui::TEXT_SOFT);
         ui::label(
             ui,
@@ -126,7 +131,9 @@ pub(super) fn render_target_row(
             if enabled { ui::TEXT } else { ui::MUTED },
         );
         if target.has_explicit_criteria() {
-            ui::chip(ui, "règle explicite", ui::TEXT_SOFT);
+            ui::chip(ui, "testée en premier", ui::TEXT_SOFT).on_hover_text(
+                "règle explicite (mots-clés, type MIME ou taille) : elle est évaluée avant les correspondances par extension",
+            );
         }
         if !enabled {
             ui::chip(ui, "inactif", ui::MUTED);
@@ -137,12 +144,12 @@ pub(super) fn render_target_row(
                 action = Some(TargetAction::Edit(idx));
             }
             ui.add_enabled_ui(idx + 1 < total, |ui| {
-                if ui::button_small(ui, "v", BtnKind::Ghost).clicked() {
+                if ui::button_small(ui, "descendre", BtnKind::Ghost).clicked() {
                     action = Some(TargetAction::MoveDown(idx));
                 }
             });
             ui.add_enabled_ui(idx > 0, |ui| {
-                if ui::button_small(ui, "^", BtnKind::Ghost).clicked() {
+                if ui::button_small(ui, "monter", BtnKind::Ghost).clicked() {
                     action = Some(TargetAction::MoveUp(idx));
                 }
             });
