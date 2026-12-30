@@ -202,7 +202,7 @@ impl ColdSortApp {
 
         ui::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let narrow = ui.available_width() < 1200.0;
+            let narrow = ui.available_width() < 1240.0;
             if narrow {
                 // À 1120 px de large, les interrupteurs passent sous le titre
                 // pour ne jamais chevaucher le sous-titre.
