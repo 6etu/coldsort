@@ -98,6 +98,12 @@ impl ColdSortApp {
                         if self.last_saved == self.settings {
                             self.refresh_history();
                             self.refresh_pending_async();
+                            self.watched_text = self.settings.watched_folder.display().to_string();
+                            self.unsorted_text =
+                                self.settings.unsorted_folder.display().to_string();
+                            self.watch_interval_text =
+                                self.settings.watch_interval_secs.to_string();
+                            self.settle_text = self.settings.settle_secs.to_string();
                             let mut import_msg = "configuration importée".to_string();
                             let mut start_kind = ToastKind::Success;
                             if !self.demo && self.settings.launch_at_startup != prev_start {
@@ -650,6 +656,8 @@ impl ColdSortApp {
                     let noun = if n == 1 { "décision" } else { "décisions" };
                     self.entries.clear();
                     self.selected.clear();
+                    self.history_expanded.clear();
+                    self.undo_feedback = None;
                     self.refresh_history();
                     self.toast(format!("{n} {noun} supprimées"), ToastKind::Success);
                 }

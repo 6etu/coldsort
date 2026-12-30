@@ -341,6 +341,14 @@ struct SortResult {
     fatal: Option<String>,
 }
 
+/// Retour par fichier de la dernière annulation, affiché dans le journal.
+#[derive(Clone, Debug, Default)]
+struct UndoFeedback {
+    successes: Vec<String>,
+    failures: Vec<(String, String)>,
+    message: String,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum TargetAction {
     Edit(usize),
@@ -406,6 +414,14 @@ pub struct ColdSortApp {
     config_dirty_since: Option<Instant>,
     watched_text: String,
     unsorted_text: String,
+    watch_interval_text: String,
+    settle_text: String,
+    /// Lignes du journal dont le détail est déplié.
+    history_expanded: HashSet<i64>,
+    /// Dernier retour d'annulation par fichier (journal).
+    undo_feedback: Option<UndoFeedback>,
+    /// Noms des fichiers demandés à l'annulation en cours.
+    undo_requested_names: Vec<String>,
     picker: Option<FolderPicker>,
     target_editor: Option<TargetEditor>,
     target_delete_confirm: Option<usize>,
@@ -485,6 +501,8 @@ impl ColdSortApp {
         let daily_counts = history.daily_counts(7).unwrap_or_default();
         let watched_text = settings.watched_folder.display().to_string();
         let unsorted_text = settings.unsorted_folder.display().to_string();
+        let watch_interval_text = settings.watch_interval_secs.to_string();
+        let settle_text = settings.settle_secs.to_string();
         let screen = opts
             .screenshot
             .as_ref()
@@ -547,6 +565,11 @@ impl ColdSortApp {
             config_dirty_since: None,
             watched_text,
             unsorted_text,
+            watch_interval_text,
+            settle_text,
+            history_expanded: HashSet::new(),
+            undo_feedback: None,
+            undo_requested_names: Vec::new(),
             picker: None,
             target_editor: None,
             target_delete_confirm: None,
@@ -863,6 +886,19 @@ impl ColdSortApp {
                 self.undo_running = false;
                 self.history_dirty = true;
                 self.selected.clear();
+                let failed_names: Vec<String> = failures.iter().map(|(n, _)| n.clone()).collect();
+                let successes: Vec<String> = self
+                    .undo_requested_names
+                    .iter()
+                    .filter(|n| !failed_names.contains(n))
+                    .cloned()
+                    .collect();
+                self.undo_requested_names.clear();
+                self.undo_feedback = Some(UndoFeedback {
+                    successes,
+                    failures: failures.clone(),
+                    message: message.clone(),
+                });
                 // Consomme les échecs par fichier : seuls les ids restaurables
                 // (échec réel) restent proposés à « annuler ce tri ».
                 let entries_snapshot: Vec<(i64, String)> = self
@@ -1091,6 +1127,15 @@ impl ColdSortApp {
         if ids.is_empty() {
             return;
         }
+        self.undo_requested_names = ids
+            .iter()
+            .filter_map(|id| {
+                self.entries
+                    .iter()
+                    .find(|e| e.id == *id)
+                    .map(|e| e.file_name.clone())
+            })
+            .collect();
         self.undo_running = true;
         let settings = self.settings.clone();
         let db_path = self.db_path.clone();
