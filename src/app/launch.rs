@@ -6,6 +6,7 @@ impl eframe::App for ColdSortApp {
             self.handle_event(ev);
         }
         self.handle_shortcuts(ctx);
+        self.sync_plan_hold();
         if self.history_dirty {
             self.history_dirty = false;
             self.refresh_history();

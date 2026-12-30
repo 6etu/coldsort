@@ -75,8 +75,10 @@ pub enum JobEvent {
     },
     Pending(usize),
     Notice(String),
-    /// Plan gelé issu d'une simulation, conservé par l'aperçu.
+    /// Plan gelé issu d'une simulation, conservé par l'écran plan.
     PlanReady(plan::FrozenPlan),
+    /// Résultat d'exécution d'un plan gelé (déplacés, ignorés, erreurs, non traités).
+    PlanExecuted(plan::ExecutionReport),
 }
 
 /// Contexte d'exécution synchrone (utilisé par les tests et les threads de travail).

@@ -215,6 +215,7 @@ pub fn worker_execute_plan(
     plan: FrozenPlan,
     selected: Vec<PathBuf>,
     job_lock: Arc<Mutex<()>>,
+    stop: StopToken,
     tx: Sender<JobEvent>,
 ) {
     let _guard = job_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -242,10 +243,10 @@ pub fn worker_execute_plan(
         mode: JobMode::Sort,
         total: selected.len(),
     });
-    let stop: StopToken = Arc::new(AtomicBool::new(false));
     let report = execute_plan(&ctx, &plan, &selected, &stop, &mut |ev| {
         let _ = tx.send(ev);
     });
+    let _ = tx.send(JobEvent::PlanExecuted(report.clone()));
     let _ = tx.send(JobEvent::Pending(count_pending(&settings)));
     summary.moved = report.moved_ids.len();
     summary.bytes_freed = report.bytes_freed;

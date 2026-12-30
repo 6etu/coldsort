@@ -4,7 +4,7 @@ use crate::config::{default_data_dir, FallbackMode, FolderKind, Settings, Target
 use crate::demo::seed_demo;
 use crate::engine::{
     count_pending, run_watcher, summary_message, worker_execute_plan, worker_run_job, worker_undo,
-    Fingerprint, FrozenPlan, JobEvent, JobMode,
+    Fingerprint, FrozenPlan, JobEvent, JobMode, PlannedMove, StopToken,
 };
 use crate::history::{export_csv, export_json, History, HistoryEntry};
 use crate::model::{
@@ -323,8 +323,19 @@ impl RuntimeStatus {
 #[derive(Clone, Copy, Debug)]
 enum DashAction {
     Analyze,
-    Sort,
-    Preview,
+    OpenPlan,
+}
+
+/// Bloc résultat du dernier tri exécuté depuis le plan (écran trier).
+#[derive(Clone, Debug, Default)]
+struct SortResult {
+    moved_ids: Vec<i64>,
+    ignored: Vec<(String, String)>,
+    errors: Vec<(String, String)>,
+    not_processed: Vec<String>,
+    stopped: bool,
+    bytes_freed: u64,
+    fatal: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -354,13 +365,27 @@ pub struct ColdSortApp {
 
     active_job: Option<ActiveJob>,
     undo_running: bool,
-    preview_entries: Vec<HistoryEntry>,
-    preview_selected: HashSet<i64>,
-    preview_open: bool,
     plan_in_progress: bool,
     /// Plan gelé construit par la dernière simulation (source de vérité de l'exécution).
     frozen_plan: Option<FrozenPlan>,
-    sim_decisions: Vec<HistoryEntry>,
+    /// Réglages instantanés au moment de l'analyse : toute modification rend le plan caduc.
+    plan_built_from: Option<Settings>,
+    /// Sources cochées dans l'écran plan (format natif de execute_plan).
+    plan_selected: HashSet<PathBuf>,
+    /// Lignes dont le détail des preuves est déplié.
+    plan_expanded: HashSet<PathBuf>,
+    /// Réglages au lancement de l'analyse en cours (snapshot du plan à venir).
+    plan_request_settings: Option<Settings>,
+    /// Choix ponctuel réel/simulation au pied du plan (None = suit le réglage durable).
+    plan_run_real: Option<bool>,
+    /// Ouvre l'écran plan dès que le plan est prêt (analyse demandée depuis trier).
+    open_plan_on_ready: bool,
+    /// Surveillance automatiquement suspendue pendant la revue/exécution du plan.
+    plan_hold: bool,
+    /// Jeton d'arrêt coopératif de l'exécution du plan en cours.
+    exec_plan_stop: Option<StopToken>,
+    /// Résultat du dernier tri exécuté depuis le plan.
+    last_result: Option<SortResult>,
     config_import_open: bool,
     config_import_path: String,
     paused: bool,
@@ -382,7 +407,6 @@ pub struct ColdSortApp {
     target_editor: Option<TargetEditor>,
     target_delete_confirm: Option<usize>,
 
-    confirm_sort: bool,
     clear_history_confirm: bool,
     tray: Option<crate::tray::TrayManager>,
     quit_requested: bool,
@@ -491,12 +515,17 @@ impl ColdSortApp {
             history_dirty: false,
             active_job: None,
             undo_running: false,
-            preview_entries: Vec::new(),
-            preview_selected: HashSet::new(),
-            preview_open: false,
             plan_in_progress: false,
             frozen_plan: None,
-            sim_decisions: Vec::new(),
+            plan_built_from: None,
+            plan_selected: HashSet::new(),
+            plan_expanded: HashSet::new(),
+            plan_request_settings: None,
+            plan_run_real: None,
+            open_plan_on_ready: false,
+            plan_hold: false,
+            exec_plan_stop: None,
+            last_result: None,
             config_import_open: false,
             config_import_path: String::new(),
             paused: false,
@@ -516,7 +545,6 @@ impl ColdSortApp {
             picker: None,
             target_editor: None,
             target_delete_confirm: None,
-            confirm_sort: false,
             clear_history_confirm: false,
             tray: if screenshot.is_none() {
                 crate::tray::TrayManager::new()
@@ -564,16 +592,15 @@ impl ColdSortApp {
         if ctx.wants_keyboard_input() {
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.preview_open {
-            self.preview_open = false;
+        if self.any_modal_open() {
             return;
         }
-        if self.config_import_open
-            || self.confirm_sort
-            || self.target_editor.is_some()
-            || self.picker.is_some()
-            || self.target_delete_confirm.is_some()
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && self.screen == Screen::Plan
+            && self.active_job.is_none()
+            && !self.plan_in_progress
         {
+            self.set_screen(Screen::Trier);
             return;
         }
         let ctrl = ctx.input(|i| i.modifiers.command);
@@ -582,15 +609,19 @@ impl ColdSortApp {
             return;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+            // Jamais d'exécution directe : Ctrl+Entrée ouvre le plan s'il existe,
+            // sinon lance l'analyse et bascule sur le plan à PlanReady.
             if shift {
                 if self.active_job.is_none() && !self.plan_in_progress {
+                    self.open_plan_on_ready = true;
                     self.start_job(JobMode::Simulate);
                 }
             } else if self.active_job.is_none() && !self.plan_in_progress {
-                if self.settings.confirm_before_move || self.settings.simulation_default {
-                    self.confirm_sort = true;
+                if self.frozen_plan.is_some() {
+                    self.set_screen(Screen::Plan);
                 } else {
-                    self.start_real_sort();
+                    self.open_plan_on_ready = true;
+                    self.start_job(JobMode::Simulate);
                 }
             }
             return;
@@ -642,7 +673,8 @@ impl ColdSortApp {
         if let Ok(mut shared) = self.shared_settings.write() {
             *shared = self.settings.clone();
         }
-        self.paused_flag.store(self.paused, Ordering::Relaxed);
+        self.paused_flag
+            .store(self.paused || self.plan_hold, Ordering::Relaxed);
         self.simulation_flag
             .store(self.settings.simulation_default, Ordering::Relaxed);
         if self.demo {
@@ -747,9 +779,6 @@ impl ColdSortApp {
     fn handle_event(&mut self, ev: JobEvent) {
         match ev {
             JobEvent::JobStarted { mode, total } => {
-                if mode == JobMode::Simulate {
-                    self.sim_decisions.clear();
-                }
                 self.active_job = Some(ActiveJob {
                     mode,
                     total,
@@ -769,13 +798,8 @@ impl ColdSortApp {
                     job.current = current;
                 }
             }
-            JobEvent::Decision(entry) => {
+            JobEvent::Decision(_) => {
                 self.history_dirty = true;
-                if self.active_job.as_ref().map(|j| j.mode) == Some(JobMode::Simulate)
-                    && entry.status == Status::Simulated
-                {
-                    self.sim_decisions.push(entry);
-                }
             }
             JobEvent::Pending(n) => {
                 if !self.demo {
@@ -788,18 +812,17 @@ impl ColdSortApp {
                 self.active_job = None;
                 if self.plan_in_progress {
                     self.plan_in_progress = false;
-                    self.preview_entries.clear();
-                    self.preview_selected.clear();
+                    self.exec_plan_stop = None;
                     self.frozen_plan = None;
-                } else if had_job && summary.mode == Some(JobMode::Simulate) {
-                    self.preview_entries = std::mem::take(&mut self.sim_decisions);
-                    self.preview_selected = self.preview_entries.iter().map(|e| e.id).collect();
-                    self.preview_open = !self.preview_entries.is_empty();
-                } else if had_job {
-                    self.preview_entries.clear();
-                    self.preview_selected.clear();
-                    self.preview_open = false;
-                    self.frozen_plan = None;
+                    self.plan_built_from = None;
+                    self.plan_selected.clear();
+                    self.plan_expanded.clear();
+                    self.plan_run_real = None;
+                    if had_job {
+                        self.set_screen(Screen::Trier);
+                    }
+                } else if self.open_plan_on_ready && summary.fatal.is_some() {
+                    self.open_plan_on_ready = false;
                 }
                 self.history_dirty = true;
                 if !self.demo {
@@ -821,13 +844,46 @@ impl ColdSortApp {
             JobEvent::UndoFinished {
                 restored,
                 failed,
+                failures,
                 message,
-                // Le détail par fichier (failures) sera présenté au lot 4.
-                ..
             } => {
                 self.undo_running = false;
                 self.history_dirty = true;
                 self.selected.clear();
+                // Consomme les échecs par fichier : seuls les ids restaurables
+                // (échec réel) restent proposés à « annuler ce tri ».
+                let entries_snapshot: Vec<(i64, String)> = self
+                    .entries
+                    .iter()
+                    .map(|e| (e.id, e.file_name.clone()))
+                    .collect();
+                if let Some(res) = &mut self.last_result {
+                    if !res.moved_ids.is_empty() {
+                        if failed == 0 {
+                            res.moved_ids.clear();
+                        } else {
+                            let failed_names: Vec<String> =
+                                failures.iter().map(|(n, _)| n.clone()).collect();
+                            let original = res.moved_ids.clone();
+                            let retained: Vec<i64> = original
+                                .iter()
+                                .copied()
+                                .filter(|id| {
+                                    entries_snapshot
+                                        .iter()
+                                        .find(|(eid, _)| eid == id)
+                                        .map(|(_, name)| failed_names.iter().any(|n| n == name))
+                                        .unwrap_or(false)
+                                })
+                                .collect();
+                            res.moved_ids = if retained.is_empty() {
+                                original
+                            } else {
+                                retained
+                            };
+                        }
+                    }
+                }
                 let kind = if failed > 0 {
                     if restored > 0 {
                         ToastKind::Warn
@@ -842,6 +898,41 @@ impl ColdSortApp {
             JobEvent::Notice(msg) => self.toast(msg, ToastKind::Warn),
             JobEvent::PlanReady(plan) => {
                 self.frozen_plan = Some(plan);
+                self.plan_built_from = self
+                    .plan_request_settings
+                    .take()
+                    .or_else(|| Some(self.settings.clone()));
+                self.plan_expanded.clear();
+                self.plan_run_real = None;
+                self.init_plan_selection();
+                if self.open_plan_on_ready {
+                    self.open_plan_on_ready = false;
+                    self.set_screen(Screen::Plan);
+                }
+            }
+            JobEvent::PlanExecuted(report) => {
+                let name_of = |p: &Path| {
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| p.display().to_string())
+                };
+                self.last_result = Some(SortResult {
+                    moved_ids: report.moved_ids,
+                    ignored: report
+                        .ignored
+                        .iter()
+                        .map(|u| (name_of(&u.source), u.reason.clone()))
+                        .collect(),
+                    errors: report
+                        .errors
+                        .iter()
+                        .map(|u| (name_of(&u.source), u.reason.clone()))
+                        .collect(),
+                    not_processed: report.not_processed.iter().map(|p| name_of(p)).collect(),
+                    stopped: report.stopped,
+                    bytes_freed: report.bytes_freed,
+                    fatal: report.fatal,
+                });
             }
         }
     }
@@ -859,13 +950,12 @@ impl ColdSortApp {
             return;
         }
         self.frozen_plan = None;
+        self.plan_built_from = None;
+        self.plan_selected.clear();
+        self.plan_expanded.clear();
+        self.plan_run_real = None;
         if mode == JobMode::Simulate {
-            self.sim_decisions.clear();
-            self.preview_open = false;
-        } else {
-            self.preview_entries.clear();
-            self.preview_selected.clear();
-            self.preview_open = false;
+            self.plan_request_settings = Some(self.settings.clone());
         }
         self.active_job = Some(ActiveJob {
             mode,
@@ -889,39 +979,87 @@ impl ColdSortApp {
             });
     }
 
-    fn start_real_sort(&mut self) {
+    /// Ouvre le plan existant, sinon lance l'analyse et basculera sur le plan.
+    /// Le tri manuel passe toujours par l'écran plan : jamais d'exécution directe.
+    fn open_or_build_plan(&mut self) {
         if self.demo {
-            self.toast(
-                "mode démo · aucune opération réelle n'est effectuée",
-                ToastKind::Info,
-            );
+            if self.frozen_plan.is_some() {
+                self.set_screen(Screen::Plan);
+            } else {
+                self.toast(
+                    "mode démo · aucune opération réelle n'est effectuée",
+                    ToastKind::Info,
+                );
+            }
             return;
         }
-        if self.settings.simulation_default {
-            self.settings.simulation_default = false;
-            self.simulation_flag.store(false, Ordering::Relaxed);
-            self.mark_dirty();
-            self.sync_runtime();
-        }
-        self.start_job(JobMode::Sort);
-    }
-
-    fn request_sort(&mut self) {
-        if self.demo {
-            self.toast(
-                "mode démo · aucune opération réelle n'est effectuée",
-                ToastKind::Info,
-            );
-            return;
-        }
-        if self.active_job.is_some() {
+        if self.active_job.is_some() || self.plan_in_progress {
             self.toast("une opération est déjà en cours", ToastKind::Info);
             return;
         }
-        if self.settings.confirm_before_move || self.settings.simulation_default {
-            self.confirm_sort = true;
+        if self.frozen_plan.is_some() {
+            self.set_screen(Screen::Plan);
         } else {
-            self.start_real_sort();
+            self.open_plan_on_ready = true;
+            self.start_job(JobMode::Simulate);
+        }
+    }
+
+    fn plan_is_stale(&self) -> bool {
+        match &self.plan_built_from {
+            Some(snapshot) => snapshot != &self.settings,
+            None => false,
+        }
+    }
+
+    fn move_is_prudent(&self, mv: &PlannedMove) -> bool {
+        if mv.a_verifier {
+            return false;
+        }
+        let dest_dir = mv.destination.parent().unwrap_or_else(|| Path::new(""));
+        let dest_s = dest_dir.display().to_string();
+        if path_starts_with(&dest_s, &self.settings.unsorted_folder) {
+            return false;
+        }
+        if let Some(divers) = self.settings.divers_target() {
+            if path_starts_with(&dest_s, &divers.path) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn init_plan_selection(&mut self) {
+        let prudent: HashSet<PathBuf> = match &self.frozen_plan {
+            Some(plan) => plan
+                .moves
+                .iter()
+                .filter(|m| self.move_is_prudent(m))
+                .map(|m| m.source.clone())
+                .collect(),
+            None => HashSet::new(),
+        };
+        self.plan_selected = prudent;
+    }
+
+    fn plan_selected_count(&self) -> usize {
+        match &self.frozen_plan {
+            Some(plan) => plan
+                .moves
+                .iter()
+                .filter(|m| self.plan_selected.contains(&m.source))
+                .count(),
+            None => 0,
+        }
+    }
+
+    fn sync_plan_hold(&mut self) {
+        let hold =
+            self.plan_in_progress || (self.screen == Screen::Plan && self.frozen_plan.is_some());
+        if hold != self.plan_hold {
+            self.plan_hold = hold;
+            self.paused_flag
+                .store(self.paused || self.plan_hold, Ordering::Relaxed);
         }
     }
 
@@ -968,6 +1106,13 @@ impl ColdSortApp {
         if paths.is_empty() {
             return;
         }
+        if self.plan_is_stale() {
+            self.toast(
+                "les règles ont changé — ré-analyser avant d'exécuter",
+                ToastKind::Warn,
+            );
+            return;
+        }
         let Some(plan) = self.frozen_plan.clone() else {
             self.toast(
                 "plan de tri indisponible — relancez l'analyse avant d'exécuter",
@@ -976,7 +1121,11 @@ impl ColdSortApp {
             return;
         };
         self.plan_in_progress = true;
-        self.preview_open = false;
+        self.plan_hold = true;
+        self.paused_flag
+            .store(self.paused || self.plan_hold, Ordering::Relaxed);
+        let stop: StopToken = Arc::new(AtomicBool::new(false));
+        self.exec_plan_stop = Some(stop.clone());
         let total = paths.len();
         self.active_job = Some(ActiveJob {
             mode: JobMode::Sort,
@@ -993,7 +1142,7 @@ impl ColdSortApp {
         let _ = thread::Builder::new()
             .name("coldsort-plan".into())
             .spawn(move || {
-                worker_execute_plan(settings, db_path, log_path, plan, paths, job_lock, tx);
+                worker_execute_plan(settings, db_path, log_path, plan, paths, job_lock, stop, tx);
             });
     }
 
@@ -1158,7 +1307,7 @@ mod regles;
 mod trier;
 mod widgets;
 
-use widgets::{filter_entries, open_path, save_color_image};
+use widgets::{filter_entries, open_path, path_starts_with, save_color_image};
 
 #[cfg(test)]
 mod tests {
