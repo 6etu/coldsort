@@ -1,5 +1,14 @@
 use super::*;
 
+/// Accord français minimal : rien pour 0 et 1, « s » ensuite.
+pub(super) fn accord_s(n: usize) -> &'static str {
+    if n < 2 {
+        ""
+    } else {
+        "s"
+    }
+}
+
 pub(super) fn cell(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) {
     ui.allocate_ui_with_layout(
         vec2(width, 22.0),
@@ -18,19 +27,22 @@ pub(super) fn field_label(ui: &mut Ui, text: &str) {
 
 pub(super) fn toggle_option(ui: &mut Ui, value: &mut bool, label: &str, hint: &str) -> bool {
     let mut changed = false;
-    ui.spacing_mut().item_spacing.x = 8.0;
-    if ui::toggle_switch(ui, value, true) {
-        changed = true;
-    }
-    let resp = ui.add(egui::Label::new(ui::mono(label, 11.5, ui::TEXT_SOFT)).sense(Sense::click()));
-    if resp.clicked() {
-        *value = !*value;
-        changed = true;
-    }
-    if resp.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    }
-    resp.on_hover_text(hint);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if ui::toggle_switch(ui, value, true) {
+            changed = true;
+        }
+        let resp =
+            ui.add(egui::Label::new(ui::mono(label, 11.5, ui::TEXT_SOFT)).sense(Sense::click()));
+        if resp.clicked() {
+            *value = !*value;
+            changed = true;
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        resp.on_hover_text(hint);
+    });
     changed
 }
 
@@ -118,6 +130,12 @@ pub(super) fn render_target_row(
     let enabled = target.enabled;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
+        ui::chip(ui, &(idx + 1).to_string(), ui::TEXT_SOFT)
+            .on_hover_text(format!(
+                "priorité {} · rang {} dans la liste : les règles sont évaluées dans cet ordre, la première qui correspond gagne",
+                idx + 1,
+                idx + 1
+            ));
         ui::chip(ui, target.kind.label_fr(), ui::TEXT_SOFT);
         ui::label(
             ui,
@@ -126,7 +144,9 @@ pub(super) fn render_target_row(
             if enabled { ui::TEXT } else { ui::MUTED },
         );
         if target.has_explicit_criteria() {
-            ui::chip(ui, "règle explicite", ui::TEXT_SOFT);
+            ui::chip(ui, "testée en premier", ui::TEXT_SOFT).on_hover_text(
+                "règle explicite (mots-clés, type MIME ou taille) : elle est évaluée avant les correspondances par extension",
+            );
         }
         if !enabled {
             ui::chip(ui, "inactif", ui::MUTED);
@@ -137,12 +157,12 @@ pub(super) fn render_target_row(
                 action = Some(TargetAction::Edit(idx));
             }
             ui.add_enabled_ui(idx + 1 < total, |ui| {
-                if ui::button_small(ui, "v", BtnKind::Ghost).clicked() {
+                if ui::button_small(ui, "descendre", BtnKind::Ghost).clicked() {
                     action = Some(TargetAction::MoveDown(idx));
                 }
             });
             ui.add_enabled_ui(idx > 0, |ui| {
-                if ui::button_small(ui, "^", BtnKind::Ghost).clicked() {
+                if ui::button_small(ui, "monter", BtnKind::Ghost).clicked() {
                     action = Some(TargetAction::MoveUp(idx));
                 }
             });
@@ -280,32 +300,55 @@ pub(super) fn filter_entries<'a>(
     let q = normalize_text(query);
     entries
         .iter()
-        .filter(|e| {
-            if let Some(m) = method {
-                if e.method != m {
-                    return false;
-                }
-            }
-            if let Some(s) = status {
-                if e.status != s {
-                    return false;
-                }
-            }
-            if q.is_empty() {
-                return true;
-            }
-            let hay = normalize_text(&format!(
-                "{} {} {} {} {} {}",
-                e.file_name,
-                e.source_dir,
-                e.dest_dir,
-                e.dest_path,
-                e.explanation,
-                e.method.label_fr()
-            ));
-            hay.contains(&q)
-        })
+        .filter(|e| entry_matches_filter(e, &q, method, status))
         .collect()
+}
+
+/// Indices des entrées qui passent le filtre courant (pour le cache du journal).
+pub(super) fn filter_entry_indices(
+    entries: &[HistoryEntry],
+    query: &str,
+    method: Option<Method>,
+    status: Option<Status>,
+) -> Vec<usize> {
+    let q = normalize_text(query);
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| entry_matches_filter(e, &q, method, status))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn entry_matches_filter(
+    e: &HistoryEntry,
+    q: &str,
+    method: Option<Method>,
+    status: Option<Status>,
+) -> bool {
+    if let Some(m) = method {
+        if e.method != m {
+            return false;
+        }
+    }
+    if let Some(s) = status {
+        if e.status != s {
+            return false;
+        }
+    }
+    if q.is_empty() {
+        return true;
+    }
+    let hay = normalize_text(&format!(
+        "{} {} {} {} {} {}",
+        e.file_name,
+        e.source_dir,
+        e.dest_dir,
+        e.dest_path,
+        e.explanation,
+        e.method.label_fr()
+    ));
+    hay.contains(q)
 }
 
 pub(super) fn save_color_image(image: &egui::ColorImage, path: &Path) -> Result<(), String> {

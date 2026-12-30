@@ -30,6 +30,10 @@ const HEADER_H: f32 = 56.0;
 const FOOTER_H: f32 = 28.0;
 const PAGE_MARGIN: f32 = 32.0;
 const MAX_CONTENT_W: f32 = 1320.0;
+/// Taille de page du journal (le reste se charge via « afficher plus »).
+const JOURNAL_PAGE: usize = 200;
+/// Plafond d'affichage du journal : au-delà, on demande d'affiner les filtres.
+const JOURNAL_PAGE_CAP: usize = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -75,12 +79,39 @@ impl Screen {
     }
 }
 
+/// Taille minimale de la fenêtre (et des captures).
+pub const WINDOW_MIN_SIZE: (f32, f32) = (1120.0, 700.0);
+/// Taille par défaut de la fenêtre au lancement.
+pub const WINDOW_DEFAULT_SIZE: (f32, f32) = (1360.0, 850.0);
+
+/// Parse `--window-size <LxH>` ; borne la taille au minimum 1120×700.
+pub fn parse_window_size(raw: &str) -> Result<(f32, f32), String> {
+    let text = raw.trim().to_ascii_lowercase();
+    let (w_raw, h_raw) = text
+        .split_once('x')
+        .ok_or_else(|| format!("taille invalide « {raw} » (format attendu : LxH, ex. 1280x800)"))?;
+    let parse_dim = |s: &str, nom: &str| -> Result<f32, String> {
+        let v: f32 = s
+            .trim()
+            .parse()
+            .map_err(|_| format!("{nom} invalide dans « {raw} » (nombre attendu)"))?;
+        if !v.is_finite() || v <= 0.0 {
+            return Err(format!("{nom} invalide dans « {raw} » (positif attendu)"));
+        }
+        Ok(v)
+    };
+    let w = parse_dim(w_raw, "largeur")?;
+    let h = parse_dim(h_raw, "hauteur")?;
+    Ok((w.max(WINDOW_MIN_SIZE.0), h.max(WINDOW_MIN_SIZE.1)))
+}
+
 #[derive(Clone, Debug)]
 pub struct AppOptions {
     pub demo: bool,
     pub initial_screen: Screen,
     pub screenshot: Option<(Screen, PathBuf)>,
     pub data_dir: Option<PathBuf>,
+    pub window_size: (f32, f32),
 }
 
 impl Default for AppOptions {
@@ -90,6 +121,7 @@ impl Default for AppOptions {
             initial_screen: Screen::Trier,
             screenshot: None,
             data_dir: None,
+            window_size: WINDOW_DEFAULT_SIZE,
         }
     }
 }
@@ -202,6 +234,7 @@ struct TargetEditor {
     max_size_text: String,
     subfolders: bool,
     enabled: bool,
+    advanced_open: bool,
     error: Option<String>,
 }
 
@@ -227,6 +260,10 @@ impl TargetEditor {
             },
             subfolders: target.subfolders,
             enabled: target.enabled,
+            // Si des réglages avancés existent déjà, ne pas les masquer repliés.
+            advanced_open: !target.mime_types.is_empty()
+                || target.min_size_mb > 0.0
+                || target.max_size_mb > 0.0,
             error: None,
         }
     }
@@ -260,7 +297,8 @@ impl TargetEditor {
                 .collect(),
             min_size_mb: min,
             max_size_mb: max,
-            subfolders: self.subfolders,
+            // Le moteur ne crée de sous-dossiers par thème que pour les documents.
+            subfolders: self.subfolders && self.kind == FolderKind::Documents,
             enabled: self.enabled,
         })
     }
@@ -271,6 +309,11 @@ fn split_list(text: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// Vrai si le chemin existe, en passant par `api_path` (chemins longs Windows sûrs).
+fn path_here(s: &str) -> bool {
+    !s.is_empty() && crate::engine::api_path(Path::new(s)).exists()
 }
 
 fn parse_mb(text: &str, label: &str) -> Result<f64, String> {
@@ -338,6 +381,25 @@ struct SortResult {
     fatal: Option<String>,
 }
 
+/// Retour par fichier de la dernière annulation, affiché dans le journal.
+#[derive(Clone, Debug, Default)]
+struct UndoFeedback {
+    restored: usize,
+    failed: usize,
+    successes: Vec<(i64, String)>,
+    failures: Vec<(String, String)>,
+    message: String,
+}
+
+#[derive(Clone, Debug)]
+struct JournalFilterCache {
+    revision: u64,
+    query: String,
+    method: Option<Method>,
+    status: Option<Status>,
+    indices: Vec<usize>,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum TargetAction {
     Edit(usize),
@@ -395,6 +457,7 @@ pub struct ColdSortApp {
     job_lock: Arc<Mutex<()>>,
     watch_seen: Arc<Mutex<HashMap<PathBuf, Fingerprint>>>,
     watch_stop: Option<Arc<AtomicBool>>,
+    watch_wake: Arc<AtomicBool>,
     watcher_running: bool,
     tx: Sender<JobEvent>,
     rx: Receiver<JobEvent>,
@@ -403,6 +466,16 @@ pub struct ColdSortApp {
     config_dirty_since: Option<Instant>,
     watched_text: String,
     unsorted_text: String,
+    watch_interval_text: String,
+    settle_text: String,
+    /// Ligne du journal dont le détail est déplié (une seule à la fois).
+    history_expanded: Option<i64>,
+    /// Nombre de lignes du journal affichées (pagination « afficher plus »).
+    journal_limit: usize,
+    /// Annulation en lot en attente de confirmation (ids).
+    undo_confirm: Option<Vec<i64>>,
+    /// Dernier retour d'annulation par fichier (journal).
+    undo_feedback: Option<UndoFeedback>,
     picker: Option<FolderPicker>,
     target_editor: Option<TargetEditor>,
     target_delete_confirm: Option<usize>,
@@ -415,6 +488,12 @@ pub struct ColdSortApp {
     filter_method: Option<Method>,
     filter_status: Option<Status>,
     selected: HashSet<i64>,
+    /// Révision des entrées de l'historique (incrémentée à chaque rechargement).
+    entries_revision: u64,
+    /// Cache du filtre du journal (invalidé par révision ou changement de filtre).
+    journal_filter_cache: Option<JournalFilterCache>,
+    /// Nom saisi dans la carte « tester une règle » (écran règles, nom seul).
+    rule_test_name: String,
 
     toast: Option<Toast>,
     startup_warning: Option<String>,
@@ -480,6 +559,8 @@ impl ColdSortApp {
         let daily_counts = history.daily_counts(7).unwrap_or_default();
         let watched_text = settings.watched_folder.display().to_string();
         let unsorted_text = settings.unsorted_folder.display().to_string();
+        let watch_interval_text = settings.watch_interval_secs.to_string();
+        let settle_text = settings.settle_secs.to_string();
         let screen = opts
             .screenshot
             .as_ref()
@@ -535,6 +616,7 @@ impl ColdSortApp {
             job_lock: Arc::new(Mutex::new(())),
             watch_seen: Arc::new(Mutex::new(HashMap::new())),
             watch_stop: None,
+            watch_wake: Arc::new(AtomicBool::new(false)),
             watcher_running: false,
             tx,
             rx,
@@ -542,6 +624,12 @@ impl ColdSortApp {
             config_dirty_since: None,
             watched_text,
             unsorted_text,
+            watch_interval_text,
+            settle_text,
+            history_expanded: None,
+            journal_limit: JOURNAL_PAGE,
+            undo_confirm: None,
+            undo_feedback: None,
             picker: None,
             target_editor: None,
             target_delete_confirm: None,
@@ -556,6 +644,13 @@ impl ColdSortApp {
             filter_method: None,
             filter_status: None,
             selected: HashSet::new(),
+            entries_revision: 0,
+            journal_filter_cache: None,
+            rule_test_name: if demo {
+                "facture_edf_janvier_2026.pdf".to_string()
+            } else {
+                String::new()
+            },
             toast: None,
             startup_warning,
             screenshot,
@@ -590,10 +685,65 @@ impl ColdSortApp {
     }
 
     fn set_screen(&mut self, screen: Screen) {
+        if self.screen == Screen::Reglages && screen != Screen::Reglages {
+            self.commit_pending_intervals();
+        }
         if self.screen == Screen::Plan && screen != Screen::Plan {
             self.plan_run_real = None;
         }
         self.screen = screen;
+    }
+
+    /// Applique les intervalles saisis dans les champs (commit au blur/Entrée,
+    /// et aussi à la sortie de l'écran réglages ou à la fermeture).
+    fn commit_pending_intervals(&mut self) {
+        let mut changed = false;
+        if let Ok(v) = self.watch_interval_text.trim().parse::<u64>() {
+            if (1..=3600).contains(&v) && v != self.settings.watch_interval_secs {
+                self.settings.watch_interval_secs = v;
+                changed = true;
+            }
+        }
+        if let Ok(v) = self.settle_text.trim().parse::<u64>() {
+            if v <= 120 && v != self.settings.settle_secs {
+                self.settings.settle_secs = v;
+                changed = true;
+            }
+        }
+        if changed {
+            self.mark_dirty();
+            self.sync_runtime();
+        }
+    }
+
+    /// Indices filtrés du journal, mémoïsés tant que la révision des entrées et
+    /// les critères de filtre n'ont pas changé.
+    fn journal_filter_indices(&mut self) -> Vec<usize> {
+        let fresh = self.journal_filter_cache.as_ref().is_some_and(|c| {
+            c.revision == self.entries_revision
+                && c.query == self.filter_text
+                && c.method == self.filter_method
+                && c.status == self.filter_status
+        });
+        if !fresh {
+            let indices = widgets::filter_entry_indices(
+                &self.entries,
+                &self.filter_text,
+                self.filter_method,
+                self.filter_status,
+            );
+            self.journal_filter_cache = Some(JournalFilterCache {
+                revision: self.entries_revision,
+                query: self.filter_text.clone(),
+                method: self.filter_method,
+                status: self.filter_status,
+                indices,
+            });
+        }
+        self.journal_filter_cache
+            .as_ref()
+            .map(|c| c.indices.clone())
+            .unwrap_or_default()
     }
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
@@ -647,6 +797,8 @@ impl ColdSortApp {
 
     fn refresh_history(&mut self) {
         self.entries = self.history.all().unwrap_or_default();
+        self.entries_revision = self.entries_revision.wrapping_add(1);
+        self.journal_filter_cache = None;
         self.daily_counts = self.history.daily_counts(7).unwrap_or_default();
         let mut s = self.history.stats().unwrap_or_default();
         s.pending = if self.demo {
@@ -683,6 +835,11 @@ impl ColdSortApp {
         if self.demo {
             return;
         }
+        if self.watcher_running {
+            // Réveille la boucle de surveillance pour qu'elle relise aussitôt
+            // les réglages (intervalle, stabilité, dossier surveillé).
+            self.watch_wake.store(true, Ordering::Relaxed);
+        }
         let want = self.settings.continuous_watch;
         if want == self.watcher_running {
             return;
@@ -702,11 +859,13 @@ impl ColdSortApp {
             let simulation = self.simulation_flag.clone();
             let job_lock = self.job_lock.clone();
             let seen = self.watch_seen.clone();
+            let wake = self.watch_wake.clone();
             let spawned = thread::Builder::new()
                 .name("coldsort-watch".into())
                 .spawn(move || {
                     run_watcher(
                         settings, db_path, log_path, tx, paused, stop, simulation, job_lock, seen,
+                        wake,
                     );
                 });
             if spawned.is_ok() {
@@ -847,12 +1006,20 @@ impl ColdSortApp {
             JobEvent::UndoFinished {
                 restored,
                 failed,
+                successes,
                 failures,
                 message,
             } => {
                 self.undo_running = false;
                 self.history_dirty = true;
                 self.selected.clear();
+                self.undo_feedback = Some(UndoFeedback {
+                    restored,
+                    failed,
+                    successes,
+                    failures: failures.clone(),
+                    message: message.clone(),
+                });
                 // Consomme les échecs par fichier : seuls les ids restaurables
                 // (échec réel) restent proposés à « annuler ce tri ».
                 let entries_snapshot: Vec<(i64, String)> = self
@@ -952,6 +1119,7 @@ impl ColdSortApp {
             self.toast("une opération est déjà en cours", ToastKind::Info);
             return;
         }
+        self.undo_feedback = None;
         self.frozen_plan = None;
         self.plan_built_from = None;
         self.plan_selected.clear();
@@ -1081,6 +1249,7 @@ impl ColdSortApp {
         if ids.is_empty() {
             return;
         }
+        self.undo_feedback = None;
         self.undo_running = true;
         let settings = self.settings.clone();
         let db_path = self.db_path.clone();
@@ -1123,6 +1292,7 @@ impl ColdSortApp {
             );
             return;
         };
+        self.undo_feedback = None;
         self.plan_in_progress = true;
         self.plan_hold = true;
         self.paused_flag
@@ -1188,8 +1358,9 @@ impl ColdSortApp {
         match export_csv(&filtered, &path) {
             Ok(()) => self.toast(
                 format!(
-                    "export csv · {} décision(s) → {}",
+                    "export csv · {} décision{} → {}",
                     filtered.len(),
+                    widgets::accord_s(filtered.len()),
                     path.display()
                 ),
                 ToastKind::Success,
@@ -1214,8 +1385,9 @@ impl ColdSortApp {
         match export_json(&filtered, &path) {
             Ok(()) => self.toast(
                 format!(
-                    "export json · {} décision(s) → {}",
+                    "export json · {} décision{} → {}",
                     filtered.len(),
+                    widgets::accord_s(filtered.len()),
                     path.display()
                 ),
                 ToastKind::Success,
@@ -1225,13 +1397,13 @@ impl ColdSortApp {
     }
 
     fn open_history_entry(&mut self, entry: &HistoryEntry) {
-        let target = if !entry.dest_path.is_empty() && Path::new(&entry.dest_path).exists() {
+        let target = if path_here(&entry.dest_path) {
             PathBuf::from(&entry.dest_path)
-        } else if !entry.source_path.is_empty() && Path::new(&entry.source_path).exists() {
+        } else if path_here(&entry.source_path) {
             PathBuf::from(&entry.source_path)
-        } else if !entry.dest_dir.is_empty() && Path::new(&entry.dest_dir).exists() {
+        } else if path_here(&entry.dest_dir) {
             PathBuf::from(&entry.dest_dir)
-        } else if !entry.source_dir.is_empty() && Path::new(&entry.source_dir).exists() {
+        } else if path_here(&entry.source_dir) {
             PathBuf::from(&entry.source_dir)
         } else {
             self.toast(
@@ -1243,6 +1415,12 @@ impl ColdSortApp {
         match open_path(&target) {
             Ok(()) => {}
             Err(e) => self.toast(format!("ouverture impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    fn open_history_entry_by_id(&mut self, id: i64) {
+        if let Some(entry) = self.entries.iter().find(|e| e.id == id).cloned() {
+            self.open_history_entry(&entry);
         }
     }
 
@@ -1333,5 +1511,19 @@ mod tests {
         // Tolérance casse/espaces, inconnus rejetés.
         assert_eq!(Screen::parse("  Trier "), Some(Screen::Trier));
         assert_eq!(Screen::parse("inconnu"), None);
+    }
+
+    #[test]
+    fn parse_window_size_borne_et_rejette() {
+        assert_eq!(parse_window_size("1280x800"), Ok((1280.0, 800.0)));
+        assert_eq!(parse_window_size(" 1600X1000 "), Ok((1600.0, 1000.0)));
+        // Borné au minimum de la fenêtre (1120×700).
+        assert_eq!(parse_window_size("800x500"), Ok((1120.0, 700.0)));
+        assert_eq!(parse_window_size("1120x900"), Ok((1120.0, 900.0)));
+        assert!(parse_window_size("1280").is_err());
+        assert!(parse_window_size("1280*800").is_err());
+        assert!(parse_window_size("0x800").is_err());
+        assert!(parse_window_size("1280x-5").is_err());
+        assert!(parse_window_size("large x haut").is_err());
     }
 }

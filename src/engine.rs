@@ -69,6 +69,8 @@ pub enum JobEvent {
     UndoFinished {
         restored: usize,
         failed: usize,
+        /// Fichiers réellement restaurés : (id d'historique, nom).
+        successes: Vec<(i64, String)>,
         /// Échec par fichier : (nom du fichier, raison en français).
         failures: Vec<(String, String)>,
         message: String,

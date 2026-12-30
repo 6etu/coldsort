@@ -587,6 +587,7 @@ fn undo_report_lists_failure_reason() {
     let undo = undo_entries(&env.ctx(), &[id]);
     assert_eq!(undo.restored, 0);
     assert_eq!(undo.failed, 1);
+    assert!(undo.successes.is_empty());
     assert_eq!(undo.failures.len(), 1);
     assert!(
         undo.failures[0].1.contains("absent"),
@@ -890,6 +891,10 @@ fn tri_reel_renomme_sans_ecraser_detecte_doublon_et_annule() {
     let report = undo_entries(&env.ctx(), &[facture.id]);
     assert_eq!(report.restored, 1);
     assert_eq!(report.failed, 0);
+    assert_eq!(
+        report.successes,
+        vec![(facture.id, "facture_edf.pdf".to_string())]
+    );
     assert!(env.downloads.join("facture_edf.pdf").exists());
     assert!(!factures_dir.join("facture_edf (1).pdf").exists());
     assert_eq!(

@@ -39,6 +39,7 @@ impl eframe::App for ColdSortApp {
             // Persistance immédiate des réglages en attente (fermeture, quitter
             // du tray) : ne pas dépendre du debounce de 650 ms qui peut ne
             // jamais arriver si l'application part à l'instant.
+            self.commit_pending_intervals();
             if self.config_dirty {
                 self.save_config_now();
             }
@@ -104,6 +105,7 @@ impl eframe::App for ColdSortApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.commit_pending_intervals();
         if self.config_dirty && !self.demo {
             let _ = self.settings.save(&self.config_path);
         }

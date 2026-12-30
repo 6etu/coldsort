@@ -369,9 +369,9 @@ impl Settings {
         let mut programs =
             TargetFolder::new("Programmes", root.join("Programmes"), FolderKind::Programs);
         programs.extensions = vec![
-            "exe", "msi", "bat", "cmd", "ps1", "com", "scr", "appx", "msix", "deb", "rpm", "apk",
-            "sh", "rs", "py", "js", "ts", "c", "cpp", "h", "java", "go", "cs", "php", "rb", "html",
-            "css", "json", "yaml", "yml", "toml", "xml", "sql",
+            "exe", "msi", "bat", "cmd", "ps1", "com", "scr", "apk", "sh", "rs", "py", "js", "ts",
+            "c", "cpp", "h", "java", "go", "cs", "php", "rb", "html", "css", "json", "yaml", "yml",
+            "toml", "xml", "sql",
         ]
         .into_iter()
         .map(String::from)
@@ -405,6 +405,16 @@ impl Settings {
         let mut s = Self::default_for(PathBuf::from("C:/Users/Teo/Downloads"));
         s.continuous_watch = true;
         s.simulation_default = true;
+        // Règle explicite pour illustrer la priorité, le chip « testée en premier »
+        // et le test sur le nom seul dans la vue règles.
+        let mut factures = TargetFolder::new(
+            "Factures EDF",
+            PathBuf::from("C:/Users/Teo/Downloads/ColdSort/Documents/Factures"),
+            FolderKind::Documents,
+        );
+        factures.extensions = vec!["pdf".to_string()];
+        factures.keywords = vec!["facture".to_string(), "edf".to_string()];
+        s.targets.insert(0, factures);
         s
     }
 

@@ -202,13 +202,23 @@ impl ColdSortApp {
 
         ui::card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            let narrow = ui.available_width() < 1240.0;
+            if narrow {
+                // À 1120 px de large, les interrupteurs passent sous le titre
+                // pour ne jamais chevaucher le sous-titre.
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui::label(ui, format!("[{}]", status.label()), 18.0, ui::TEXT);
-                    ui::label(ui, truncate_chars(&desc, 86), 11.0, ui::MUTED);
+                    ui.label(ui::mono(truncate_chars(&desc, 110), 11.0, ui::MUTED));
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    auto_changed = ui::toggle_switch(ui, &mut auto_local, true);
+                    ui::label(ui, "surveillance auto", 11.0, ui::TEXT_SOFT);
+                    ui.add_space(12.0);
+                    sim_changed = ui::toggle_switch(ui, &mut sim_local, true);
+                    ui::label(ui, "simulation", 11.0, ui::TEXT_SOFT);
+                    ui.add_space(12.0);
                     let pause_label = if paused {
                         "reprendre"
                     } else {
@@ -219,21 +229,41 @@ impl ColdSortApp {
                             pause_clicked = true;
                         }
                     });
-                    ui.add_space(8.0);
-                    sim_changed = ui::toggle_switch(ui, &mut sim_local, true);
-                    ui::label(ui, "simulation", 11.0, ui::TEXT_SOFT);
-                    ui.add_space(12.0);
-                    auto_changed = ui::toggle_switch(ui, &mut auto_local, true);
-                    ui::label(ui, "surveillance auto", 11.0, ui::TEXT_SOFT);
                 });
-            });
+            } else {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui::label(ui, format!("[{}]", status.label()), 18.0, ui::TEXT);
+                        ui::label(ui, truncate_chars(&desc, 86), 11.0, ui::MUTED);
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let pause_label = if paused {
+                            "reprendre"
+                        } else {
+                            "mettre en pause"
+                        };
+                        ui.add_enabled_ui(continuous, |ui| {
+                            if ui::button(ui, pause_label, BtnKind::Ghost, 30.0).clicked() {
+                                pause_clicked = true;
+                            }
+                        });
+                        ui.add_space(8.0);
+                        sim_changed = ui::toggle_switch(ui, &mut sim_local, true);
+                        ui::label(ui, "simulation", 11.0, ui::TEXT_SOFT);
+                        ui.add_space(12.0);
+                        auto_changed = ui::toggle_switch(ui, &mut auto_local, true);
+                        ui::label(ui, "surveillance auto", 11.0, ui::TEXT_SOFT);
+                    });
+                });
+            }
             ui.add_space(8.0);
             ui::hsep(ui, ui.available_width());
             ui.add_space(6.0);
             ui::label(
                 ui,
                 if sim_default {
-                    "simulation durable activée : aucun fichier n'est déplacé, ni manuellement ni par la surveillance"
+                    "simulation durable activée : la surveillance et le tri automatique ne déplacent rien ; le plan peut toujours être exécuté en réel ponctuellement."
                 } else {
                     "réel durable : la surveillance et le tri déplacent réellement les fichiers"
                 },
@@ -243,7 +273,11 @@ impl ColdSortApp {
             ui::label(
                 ui,
                 if continuous {
-                    "surveillance auto activée : les nouveaux fichiers stables sont triés automatiquement"
+                    if sim_default {
+                        "surveillance auto activée : les nouveaux fichiers stables sont analysés à blanc (aucun déplacement)"
+                    } else {
+                        "surveillance auto activée : les nouveaux fichiers stables sont triés automatiquement"
+                    }
                 } else {
                     "surveillance auto désactivée : tri à la demande uniquement"
                 },

@@ -11,6 +11,7 @@ impl ColdSortApp {
             || self.target_delete_confirm.is_some()
             || self.config_import_open
             || self.clear_history_confirm
+            || self.undo_confirm.is_some()
     }
 
     pub(super) fn render_modals(&mut self, ctx: &Context) {
@@ -32,6 +33,7 @@ impl ColdSortApp {
         self.render_picker(ctx);
         self.render_delete_confirm(ctx);
         self.render_clear_history_modal(ctx);
+        self.render_undo_confirm(ctx);
     }
 
     pub(super) fn render_import_config(&mut self, ctx: &Context) {
@@ -98,6 +100,12 @@ impl ColdSortApp {
                         if self.last_saved == self.settings {
                             self.refresh_history();
                             self.refresh_pending_async();
+                            self.watched_text = self.settings.watched_folder.display().to_string();
+                            self.unsorted_text =
+                                self.settings.unsorted_folder.display().to_string();
+                            self.watch_interval_text =
+                                self.settings.watch_interval_secs.to_string();
+                            self.settle_text = self.settings.settle_secs.to_string();
                             let mut import_msg = "configuration importée".to_string();
                             let mut start_kind = ToastKind::Success;
                             if !self.demo && self.settings.launch_at_startup != prev_start {
@@ -166,6 +174,12 @@ impl ColdSortApp {
             .frame(ui::modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(600.0);
+                ScrollArea::vertical()
+                    .id_salt("target_editor_scroll")
+                    .max_height(560.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                ui.set_width(580.0);
                 ui.horizontal(|ui| {
                     ui::label(
                         ui,
@@ -202,6 +216,13 @@ impl ColdSortApp {
                             });
                     });
                 });
+                ui.add_space(4.0);
+                ui::label(
+                    ui,
+                    "type de contenu : verrouille la nature réelle du fichier (un pdf ne peut aller que dans documents, une image que dans images ; « tout contenu » accepte tout) — l'extension seule ne suffit pas à changer ce type",
+                    10.0,
+                    ui::MUTED,
+                );
                 ui.add_space(8.0);
                 field_label(ui, "chemin du dossier cible");
                 ui.horizontal(|ui| {
@@ -214,40 +235,147 @@ impl ColdSortApp {
                 ui.add_space(8.0);
                 field_label(ui, "extensions (séparées par des virgules)");
                 ui::text_area(ui, &mut ed.extensions_text, "pdf, docx, odt…", 2, avail);
+                ui.add_space(3.0);
+                ui::label(
+                    ui,
+                    "extensions : le fichier doit finir par l'une d'elles — * remplace n'importe quelle suite de caractères, ? un seul caractère",
+                    10.0,
+                    ui::MUTED,
+                );
                 ui.add_space(8.0);
                 field_label(ui, "mots-clés (nom du fichier + texte extrait)");
                 ui::text_area(ui, &mut ed.keywords_text, "facture, edf, électricité…", 2, avail);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let mime_w = avail - 2.0 * 112.0 - 20.0;
-                    ui.vertical(|ui| {
-                        ui.set_width(mime_w);
-                        field_label(ui, "types mime");
-                        ui::text_input(ui, &mut ed.mime_text, "application/pdf, image/*…", mime_w);
-                    });
-                    ui.vertical(|ui| {
-                        ui.set_width(112.0);
-                        field_label(ui, "taille min (mo)");
-                        ui::text_input(ui, &mut ed.min_size_text, "0", 112.0);
-                    });
-                    ui.vertical(|ui| {
-                        ui.set_width(112.0);
-                        field_label(ui, "taille max (mo)");
-                        ui::text_input(ui, &mut ed.max_size_text, "0", 112.0);
-                    });
-                });
+                ui.add_space(3.0);
+                ui::label(
+                    ui,
+                    "mots-clés : cherchés dans le nom du fichier et dans le texte extrait — un seul mot-clé suffit",
+                    10.0,
+                    ui::MUTED,
+                );
+                ui.add_space(6.0);
+                ui::label(
+                    ui,
+                    "tous les critères renseignés doivent correspondre (ET) ; dans un critère, une seule valeur suffit (OU)",
+                    10.0,
+                    ui::MUTED,
+                );
                 ui.add_space(10.0);
+
+                // Section « avancé » repliable : type MIME, taille, priorité. Le résumé
+                // reste visible replié pour ne rien cacher silencieusement.
+                let mut summary_parts: Vec<String> = Vec::new();
+                if !ed.mime_text.trim().is_empty() {
+                    summary_parts.push(format!("type MIME {}", ed.mime_text.trim()));
+                }
+                if !ed.min_size_text.trim().is_empty() {
+                    summary_parts.push(format!("taille min {} Mo", ed.min_size_text.trim()));
+                }
+                if !ed.max_size_text.trim().is_empty() {
+                    summary_parts.push(format!("taille max {} Mo", ed.max_size_text.trim()));
+                }
+                let adv_summary = if summary_parts.is_empty() {
+                    "non renseigné".to_string()
+                } else {
+                    summary_parts.join(" · ")
+                };
+                let adv_label = format!(
+                    "{} avancé (type MIME, taille, priorité) — {}",
+                    if ed.advanced_open { "▾" } else { "▸" },
+                    adv_summary
+                );
+                let adv_resp = ui.add(
+                    egui::Label::new(ui::mono(&adv_label, 11.0, ui::TEXT_SOFT))
+                        .sense(Sense::click()),
+                );
+                if adv_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if adv_resp.clicked() {
+                    ed.advanced_open = !ed.advanced_open;
+                }
+                if ed.advanced_open {
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let mime_w = avail - 2.0 * 112.0 - 20.0;
+                        ui.vertical(|ui| {
+                            ui.set_width(mime_w);
+                            field_label(ui, "types MIME");
+                            ui::text_input(ui, &mut ed.mime_text, "application/pdf, image/*…", mime_w);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(112.0);
+                            field_label(ui, "taille min (mo)");
+                            ui::text_input(ui, &mut ed.min_size_text, "0", 112.0);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(112.0);
+                            field_label(ui, "taille max (mo)");
+                            ui::text_input(ui, &mut ed.max_size_text, "0", 112.0);
+                        });
+                    });
+                    ui.add_space(3.0);
+                    ui::label(
+                        ui,
+                        "types MIME (type technique du fichier, ex. application/pdf, image/*) — * remplace n'importe quelle suite de caractères · taille : 0 = pas de limite, bornes en Mo",
+                        10.0,
+                        ui::MUTED,
+                    );
+                    let prio = match ed.index {
+                        Some(i) => format!(
+                            "priorité actuelle : n°{} — l'ordre se règle dans la liste avec monter / descendre (la première règle qui correspond gagne)",
+                            i + 1
+                        ),
+                        None => format!(
+                            "ce dossier sera ajouté en fin de liste (priorité n°{}) — l'ordre se règle ensuite avec monter / descendre",
+                            self.settings.targets.len() + 1
+                        ),
+                    };
+                    ui.add_space(3.0);
+                    ui::label(ui, &prio, 10.0, ui::MUTED);
+                }
+                ui.add_space(10.0);
+
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 18.0;
-                    ui::checkbox_row(ui, &mut ed.subfolders, "sous-dossiers par thème (documents)", true);
+                    let doc_kind = ed.kind == FolderKind::Documents;
+                    let mut sub = ed.subfolders && doc_kind;
+                    if ui::checkbox_row(
+                        ui,
+                        &mut sub,
+                        "sous-dossiers par thème (documents seulement)",
+                        doc_kind,
+                    ) {
+                        ed.subfolders = sub;
+                    }
                     ui::checkbox_row(ui, &mut ed.enabled, "dossier actif", true);
                 });
-                ui.add_space(4.0);
-                ui::label(ui, "0 mo = pas de limite · les critères renseignés se cumulent (ET), les valeurs d'une liste sont alternatives (OU) · motifs * et ? acceptés", 10.0, ui::MUTED_2);
+                if ed.kind != FolderKind::Documents {
+                    ui.add_space(2.0);
+                    ui::label(
+                        ui,
+                        &format!(
+                            "sous-dossiers par thème : disponibles uniquement pour le type documents (type actuel : {})",
+                            ed.kind.label_fr()
+                        ),
+                        10.0,
+                        ui::MUTED,
+                    );
+                }
+                // Avertissements visibles même section « avancé » repliée.
+                if let Ok(preview) = ed.build() {
+                    for w in super::regles::local_target_warnings(&preview) {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui::label(ui, "[attention]", 11.0, ui::TEXT);
+                            ui.add(egui::Label::new(ui::mono(&w, 11.0, ui::TEXT_SOFT)).wrap());
+                        });
+                    }
+                }
                 if let Some(err) = &ed.error {
                     ui.add_space(6.0);
-                    ui::label(ui, err, 11.0, ui::ACCENT_BRIGHT);
+                    ui::label(ui, format!("[erreur] {err}"), 11.0, ui::ACCENT_BRIGHT);
                 }
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -265,6 +393,7 @@ impl ColdSortApp {
                         }
                     });
                 });
+                    });
             });
 
         match action {
@@ -357,7 +486,7 @@ impl ColdSortApp {
                 Frame::new()
                     .fill(ui::INPUT_BG)
                     .stroke(Stroke::new(1.0_f32, ui::BORDER))
-                    .corner_radius(6.0)
+                    .corner_radius(2.0)
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -536,6 +665,9 @@ impl ColdSortApp {
                     let noun = if n == 1 { "décision" } else { "décisions" };
                     self.entries.clear();
                     self.selected.clear();
+                    self.history_expanded = None;
+                    self.undo_feedback = None;
+                    self.undo_confirm = None;
                     self.refresh_history();
                     self.toast(format!("{n} {noun} supprimées"), ToastKind::Success);
                 }
@@ -544,6 +676,63 @@ impl ColdSortApp {
             self.clear_history_confirm = false;
         } else if close {
             self.clear_history_confirm = false;
+        }
+    }
+
+    pub(super) fn render_undo_confirm(&mut self, ctx: &Context) {
+        let Some(ids) = self.undo_confirm.clone() else {
+            return;
+        };
+        let n = ids.len();
+        let mut close = false;
+        let mut confirm = false;
+        let verb = if n < 2 { "retourne" } else { "retournent" };
+        let undo_running = self.undo_running;
+        Window::new("undo_batch_confirm")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .order(Order::Foreground)
+            .frame(ui::modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                ui::label(ui, "remettre à l'origine ?", 17.0, ui::TEXT);
+                ui.add_space(8.0);
+                ui::label(
+                    ui,
+                    &format!(
+                        "{} fichier{} {} à l'emplacement d'origine (aucun écrasement). Les déplacements réussis seront marqués « déjà annulé ».",
+                        n,
+                        accord_s(n),
+                        verb
+                    ),
+                    12.0,
+                    ui::TEXT_SOFT,
+                );
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled_ui(!undo_running, |ui| {
+                                ui::button(ui, "remettre à l'origine", BtnKind::Danger, 32.0)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            confirm = true;
+                        }
+                        if ui::button(ui, "annuler", BtnKind::Ghost, 32.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if confirm {
+            self.undo_confirm = None;
+            self.start_undo(ids);
+        } else if close {
+            self.undo_confirm = None;
         }
     }
 
