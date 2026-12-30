@@ -20,7 +20,10 @@ impl eframe::App for ColdSortApp {
         }
         self.handle_screenshot_events(ctx);
 
-        if let Some(action) = self.tray.as_mut().and_then(|t| t.poll()) {
+        // Drainer toutes les actions tray en attente (le thread dédié les
+        // pousse dans un canal local et réveille egui même fenêtre cachée).
+        // Quit a priorité et termine la boucle : on s'arrête dès qu'il est vu.
+        while let Some(action) = self.tray.as_mut().and_then(|t| t.poll()) {
             match action {
                 crate::tray::TrayAction::Show => {
                     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
@@ -29,6 +32,7 @@ impl eframe::App for ColdSortApp {
                 crate::tray::TrayAction::Quit => {
                     self.quit_requested = true;
                     ctx.send_viewport_cmd(ViewportCommand::Close);
+                    break;
                 }
             }
         }

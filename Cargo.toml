@@ -23,6 +23,10 @@ sha2 = "0.10"
 toml = "0.8.19"
 zip = { version = "=2.2.2", default-features = false, features = ["deflate"] }
 tray-icon = "0.28.0"
+# Receivers globaux tray-icon/muda : `select` bloquant sur les deux canaux
+# depuis les threads de forwarding (voir src/tray.rs). Déjà dépendance
+# transitive de tray-icon/muda — épinglée ici pour l'utiliser directement.
+crossbeam-channel = "0.5"
 
 [profile.release]
 opt-level = 3

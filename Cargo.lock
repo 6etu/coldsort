@@ -431,6 +431,7 @@ version = "0.1.6"
 dependencies = [
  "calamine",
  "chrono",
+ "crossbeam-channel",
  "csv",
  "dirs 5.0.1",
  "eframe",

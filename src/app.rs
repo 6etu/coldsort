@@ -635,7 +635,7 @@ impl ColdSortApp {
             target_delete_confirm: None,
             clear_history_confirm: false,
             tray: if screenshot.is_none() {
-                crate::tray::TrayManager::new()
+                crate::tray::create_tray(cc.egui_ctx.clone())
             } else {
                 None
             },
