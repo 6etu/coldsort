@@ -120,7 +120,8 @@ pub(super) fn render_target_row(
         ui.spacing_mut().item_spacing.x = 8.0;
         ui::chip(ui, &(idx + 1).to_string(), ui::TEXT_SOFT)
             .on_hover_text(format!(
-                "priorité {} · les règles sont évaluées dans l'ordre de la liste",
+                "priorité {} · rang {} dans la liste : les règles sont évaluées dans cet ordre, la première qui correspond gagne",
+                idx + 1,
                 idx + 1
             ));
         ui::chip(ui, target.kind.label_fr(), ui::TEXT_SOFT);

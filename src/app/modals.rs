@@ -172,6 +172,12 @@ impl ColdSortApp {
             .frame(ui::modal_frame())
             .show(ctx, |ui| {
                 ui.set_width(600.0);
+                ScrollArea::vertical()
+                    .id_salt("target_editor_scroll")
+                    .max_height(560.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                ui.set_width(580.0);
                 ui.horizontal(|ui| {
                     ui::label(
                         ui,
@@ -213,7 +219,7 @@ impl ColdSortApp {
                     ui,
                     "type de contenu : verrouille la nature réelle du fichier (un pdf ne peut aller que dans documents, une image que dans images ; « tout contenu » accepte tout) — l'extension seule ne suffit pas à changer ce type",
                     10.0,
-                    ui::MUTED_2,
+                    ui::MUTED,
                 );
                 ui.add_space(8.0);
                 field_label(ui, "chemin du dossier cible");
@@ -232,7 +238,7 @@ impl ColdSortApp {
                     ui,
                     "extensions : le fichier doit finir par l'une d'elles — motifs * et ? acceptés",
                     10.0,
-                    ui::MUTED_2,
+                    ui::MUTED,
                 );
                 ui.add_space(8.0);
                 field_label(ui, "mots-clés (nom du fichier + texte extrait)");
@@ -242,14 +248,14 @@ impl ColdSortApp {
                     ui,
                     "mots-clés : cherchés dans le nom du fichier et dans le texte extrait — un seul mot-clé suffit",
                     10.0,
-                    ui::MUTED_2,
+                    ui::MUTED,
                 );
                 ui.add_space(6.0);
                 ui::label(
                     ui,
                     "tous les critères renseignés doivent correspondre (ET) ; dans un critère, une seule valeur suffit (OU)",
                     10.0,
-                    ui::MUTED_2,
+                    ui::MUTED,
                 );
                 ui.add_space(10.0);
 
@@ -266,7 +272,7 @@ impl ColdSortApp {
                     summary_parts.push(format!("taille max {} Mo", ed.max_size_text.trim()));
                 }
                 let adv_summary = if summary_parts.is_empty() {
-                    "aucun réglage avancé".to_string()
+                    "non renseigné".to_string()
                 } else {
                     summary_parts.join(" · ")
                 };
@@ -311,7 +317,7 @@ impl ColdSortApp {
                         ui,
                         "types mime : ex. application/pdf, image/* — motifs * acceptés · taille : 0 = pas de limite, bornes en Mo",
                         10.0,
-                        ui::MUTED_2,
+                        ui::MUTED,
                     );
                     let prio = match ed.index {
                         Some(i) => format!(
@@ -324,7 +330,7 @@ impl ColdSortApp {
                         ),
                     };
                     ui.add_space(3.0);
-                    ui::label(ui, &prio, 10.0, ui::MUTED_2);
+                    ui::label(ui, &prio, 10.0, ui::MUTED);
                 }
                 ui.add_space(10.0);
 
@@ -351,7 +357,7 @@ impl ColdSortApp {
                             ed.kind.label_fr()
                         ),
                         10.0,
-                        ui::MUTED_2,
+                        ui::MUTED,
                     );
                 }
                 // Avertissements visibles même section « avancé » repliée.
@@ -367,7 +373,7 @@ impl ColdSortApp {
                 }
                 if let Some(err) = &ed.error {
                     ui.add_space(6.0);
-                    ui::label(ui, err, 11.0, ui::ACCENT_BRIGHT);
+                    ui::label(ui, format!("[erreur] {err}"), 11.0, ui::ACCENT_BRIGHT);
                 }
                 ui.add_space(14.0);
                 ui.horizontal(|ui| {
@@ -385,6 +391,7 @@ impl ColdSortApp {
                         }
                     });
                 });
+                    });
             });
 
         match action {

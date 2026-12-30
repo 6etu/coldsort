@@ -73,7 +73,7 @@ impl ColdSortApp {
                 ui,
                 "les règles avec mots-clés, mime ou taille (testées en premier) passent avant les extensions · réordonnez avec monter / descendre",
                 10.0,
-                ui::MUTED_2,
+                ui::MUTED,
             );
         });
 
@@ -124,7 +124,7 @@ impl ColdSortApp {
                 ui,
                 "saisissez un nom de fichier avec son extension · rien n'est déplacé ni enregistré",
                 10.0,
-                ui::MUTED_2,
+                ui::MUTED,
             );
             let typed = self.rule_test_name.trim().to_string();
             if typed.is_empty() {
@@ -163,7 +163,13 @@ impl ColdSortApp {
             let (line, detail) = match w.role {
                 NameRole::Explicit => (
                     format!("règle gagnante : « {tname} » — testée en premier"),
-                    "règle explicite : mots-clés, type MIME ou taille",
+                    "règle explicite : tous ses critères (hors taille) correspondent au nom",
+                ),
+                NameRole::SizeUndetermined => (
+                    format!(
+                        "règle « {tname} » : correspond au nom mais filtre par taille — non vérifiable ici"
+                    ),
+                    "taille non vérifiable sur le nom seul : selon la taille réelle du fichier, cette règle gagne ou la suivante l'emporte",
                 ),
                 NameRole::ByExtension => (
                     format!("règle gagnante : « {tname} » — par extension"),
@@ -172,6 +178,10 @@ impl ColdSortApp {
                 NameRole::ByKind => (
                     format!("règle gagnante : « {tname} » — par type accepté"),
                     "ce dossier n'impose pas d'extension",
+                ),
+                NameRole::ByKindFallback => (
+                    format!("règle gagnante : « {tname} » — par type accepté"),
+                    "aucune extension ne correspond, orienté par la nature réelle du fichier",
                 ),
                 NameRole::DiversFallback => (
                     format!("repli : « {tname} » (dossier Divers)"),
@@ -194,7 +204,7 @@ impl ColdSortApp {
                     note.push_str(" · ses mots-clés ne sont vérifiés que dans le nom");
                 }
             }
-            ui.add(egui::Label::new(ui::mono(&note, 10.0, ui::MUTED_2)).wrap());
+            ui.add(egui::Label::new(ui::mono(&note, 10.0, ui::MUTED)).wrap());
         });
     }
 }
@@ -204,8 +214,10 @@ impl ColdSortApp {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NameRole {
     Explicit,
+    SizeUndetermined,
     ByExtension,
     ByKind,
+    ByKindFallback,
     DiversFallback,
     Unsorted,
 }
@@ -240,36 +252,19 @@ fn name_only_test(settings: &Settings, filename: &str) -> NameOnlyTest {
             winner: None,
         };
     };
-    // 1) règles explicites dans l'ordre de la liste. La taille n'est pas connue :
-    // on sonde avec min_size_mb (0 sans borne basse), ce qui satisfait des bornes
-    // valides sans prétendre connaître la taille du fichier.
+    // 1) règles explicites dans l'ordre de la liste (comme plan_choice). La
+    // taille réelle est inconnue : on sonde avec min_size_mb (0 sans borne
+    // basse) uniquement pour vérifier les autres critères. Si une règle qui
+    // correspond au nom filtre aussi par taille, on ne la déclare pas gagnante.
     for (i, t) in settings.targets.iter().enumerate() {
         if t.has_explicit_criteria()
             && t.accepts(kind)
             && t.matches_conditions(&ext, mime, t.min_size_mb, trimmed)
         {
-            return NameOnlyTest {
-                ext,
-                detected,
-                winner: Some(NameWinner {
-                    target: Some(i),
-                    role: NameRole::Explicit,
-                }),
-            };
-        }
-    }
-    // 2) correspondance générique par nature réelle + extension.
-    for (i, t) in settings.targets.iter().enumerate() {
-        if t.enabled
-            && t.kind != FolderKind::Divers
-            && !t.has_explicit_criteria()
-            && t.accepts(kind)
-            && (t.extensions.is_empty() || t.extension_matches(&ext))
-        {
-            let role = if t.extensions.is_empty() {
-                NameRole::ByKind
+            let role = if t.min_size_mb > 0.0 || t.max_size_mb > 0.0 {
+                NameRole::SizeUndetermined
             } else {
-                NameRole::ByExtension
+                NameRole::Explicit
             };
             return NameOnlyTest {
                 ext,
@@ -280,6 +275,45 @@ fn name_only_test(settings: &Settings, filename: &str) -> NameOnlyTest {
                 }),
             };
         }
+    }
+    // 2) correspondance générique, en deux passes distinctes comme planning.rs :
+    // d'abord celle qui tient compte de l'extension (ou d'un dossier sans
+    // extension imposée), puis seulement si aucune n'a été trouvée, celle qui
+    // n'exige qu'un dossier acceptant la nature réelle.
+    let generic_match = settings.targets.iter().enumerate().find(|(_, t)| {
+        t.enabled
+            && t.kind != FolderKind::Divers
+            && !t.has_explicit_criteria()
+            && t.accepts(kind)
+            && (t.extensions.is_empty() || t.extension_matches(&ext))
+    });
+    if let Some((i, t)) = generic_match {
+        let role = if t.extensions.is_empty() {
+            NameRole::ByKind
+        } else {
+            NameRole::ByExtension
+        };
+        return NameOnlyTest {
+            ext,
+            detected,
+            winner: Some(NameWinner {
+                target: Some(i),
+                role,
+            }),
+        };
+    }
+    let generic_by_kind = settings.targets.iter().enumerate().find(|(_, t)| {
+        t.enabled && t.kind != FolderKind::Divers && !t.has_explicit_criteria() && t.accepts(kind)
+    });
+    if let Some((i, _)) = generic_by_kind {
+        return NameOnlyTest {
+            ext,
+            detected,
+            winner: Some(NameWinner {
+                target: Some(i),
+                role: NameRole::ByKindFallback,
+            }),
+        };
     }
     // 3) repli.
     if settings.fallback_mode == FallbackMode::Divers {
@@ -317,20 +351,24 @@ pub(super) fn local_target_warnings(t: &TargetFolder) -> Vec<String> {
     } else {
         format!("« {} »", t.name.trim())
     };
-    if let Some((ext, kind)) = t.extensions.iter().find_map(|ext| {
-        extension_kind_mime(ext).and_then(|(kind, _)| {
-            if t.kind.accepts(kind) {
-                None
-            } else {
-                Some((ext.clone(), kind))
-            }
+    let bad: Vec<String> = t
+        .extensions
+        .iter()
+        .filter_map(|ext| {
+            extension_kind_mime(ext).and_then(|(kind, _)| {
+                if t.kind.accepts(kind) {
+                    None
+                } else {
+                    Some(format!(".{ext} ({})", kind.label_fr()))
+                }
+            })
         })
-    }) {
+        .collect();
+    if !bad.is_empty() {
         out.push(format!(
-            "{name} ({}) : l'extension .{} désigne un contenu {} — incohérence entre le type et les extensions",
+            "{name} ({}) : incohérence entre le type et les extensions — {} ne correspond(ent) pas à ce type",
             t.kind.label_fr(),
-            ext,
-            kind.label_fr()
+            bad.join(", ")
         ));
     }
     if t.subfolders && t.kind != FolderKind::Documents {
@@ -416,9 +454,39 @@ mod tests {
         assert_eq!(w.role, NameRole::ByExtension);
         assert_eq!(s.targets[w.target.expect("cible")].name, "Images");
 
+        // Deuxième passe generic_by_kind du moteur (extension absente des listes).
+        for (name, expected) in [
+            ("rapport.ps", "Documents"),
+            ("lib.jar", "Archives"),
+            ("clip.ogv", "Vidéos"),
+        ] {
+            let t = name_only_test(&s, name);
+            let w = t.winner.expect("gagnant");
+            assert_eq!(w.role, NameRole::ByKindFallback, "{name}");
+            assert_eq!(s.targets[w.target.expect("cible")].name, expected, "{name}");
+        }
+
         let t = name_only_test(&s, "inconnu.xyz");
         assert!(t.detected.is_none());
         assert!(t.winner.is_none());
+    }
+
+    #[test]
+    fn regle_a_taille_non_declaree_gagnante() {
+        let mut s = Settings::default_for(PathBuf::from("C:/Users/Teo/Downloads"));
+        let mut grosses =
+            TargetFolder::new("Grosses vidéos", PathBuf::from("X"), FolderKind::Videos);
+        grosses.extensions = vec!["mp4".into()];
+        grosses.max_size_mb = 50.0;
+        s.targets.insert(0, grosses);
+        let t = name_only_test(&s, "film.mp4");
+        let w = t.winner.expect("candidat");
+        assert_eq!(w.role, NameRole::SizeUndetermined);
+        assert_eq!(w.target, Some(0));
+        // Sans borne de taille, la même règle gagne franchement.
+        s.targets[0].max_size_mb = 0.0;
+        let t = name_only_test(&s, "film.mp4");
+        assert_eq!(t.winner.expect("gagnant").role, NameRole::Explicit);
     }
 
     #[test]
@@ -426,11 +494,15 @@ mod tests {
         let mut s = Settings::default_for(PathBuf::from("C:/Users/Teo/Downloads"));
         assert!(target_warnings(&s).is_empty());
 
-        // incohérence type/extensions
+        // incohérence type/extensions : chaque extension fautive est listée
         s.targets[1].extensions.push("pdf".into());
-        assert!(target_warnings(&s)
+        s.targets[1].extensions.push("exe".into());
+        let w = target_warnings(&s);
+        let incoh = w
             .iter()
-            .any(|w| w.contains("incohérence")));
+            .find(|w| w.contains("incohérence"))
+            .expect("incohérence");
+        assert!(incoh.contains(".pdf") && incoh.contains(".exe"));
         // sous-dossiers hors documents
         s.targets[1].subfolders = true;
         assert!(target_warnings(&s)

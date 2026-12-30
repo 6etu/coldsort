@@ -228,7 +228,10 @@ impl TargetEditor {
             },
             subfolders: target.subfolders,
             enabled: target.enabled,
-            advanced_open: false,
+            // Si des réglages avancés existent déjà, ne pas les masquer repliés.
+            advanced_open: !target.mime_types.is_empty()
+                || target.min_size_mb > 0.0
+                || target.max_size_mb > 0.0,
             error: None,
         }
     }

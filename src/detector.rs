@@ -1076,11 +1076,13 @@ fn expected_family(ext: &str) -> Option<u8> {
         | "ogv" => Some(2),
         "mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "wma" | "opus" | "mid"
         | "midi" => Some(3),
-        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "iso" | "jar" => Some(4),
-        "exe" | "msi" | "com" | "scr" | "appx" | "msix" | "deb" | "rpm" | "apk" | "bat" | "cmd"
-        | "ps1" | "sh" | "bash" | "rs" | "py" | "js" | "ts" | "c" | "cpp" | "cc" | "h" | "hpp"
-        | "java" | "go" | "cs" | "php" | "rb" | "html" | "htm" | "css" | "json" | "yaml"
-        | "yml" | "toml" | "xml" | "sql" => Some(5),
+        "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "iso" | "jar" | "appx"
+        | "msix" => Some(4),
+        "exe" | "msi" | "com" | "scr" | "apk" | "bat" | "cmd" | "ps1" | "sh" | "bash" | "rs"
+        | "py" | "js" | "ts" | "c" | "cpp" | "cc" | "h" | "hpp" | "java" | "go" | "cs" | "php"
+        | "rb" | "html" | "htm" | "css" | "json" | "yaml" | "yml" | "toml" | "xml" | "sql" => {
+            Some(5)
+        }
         _ => None,
     }
 }
@@ -1105,6 +1107,17 @@ pub fn extension_kind_mime(ext: &str) -> Option<(FileKind, &'static str)> {
     if e.is_empty() {
         return None;
     }
+    // Parité avec detect_bytes / detect_path pour les extensions dont la
+    // nature ne suit pas la famille générique.
+    match e.as_str() {
+        "tsv" => return Some((FileKind::Document, "text/csv")),
+        "log" | "text" => return Some((FileKind::Document, "text/plain")),
+        // APPX/MSIX sont des archives ZIP ; detect_path les classe Archive (zip).
+        "appx" | "msix" => return Some((FileKind::Archive, "application/zip")),
+        // deb/rpm ne portent pas de signature reconnue par detect_bytes → Other.
+        "deb" | "rpm" => return Some((FileKind::Other, "application/octet-stream")),
+        _ => {}
+    }
     if is_code_ext(&e) {
         return Some((FileKind::SourceCode, code_mime(&e)));
     }
@@ -1114,7 +1127,15 @@ pub fn extension_kind_mime(ext: &str) -> Option<(FileKind, &'static str)> {
         2 => (FileKind::Video, video_mime(&e)),
         3 => (FileKind::Audio, audio_mime(&e)),
         4 => (FileKind::Archive, archive_mime(&e)),
-        5 => (FileKind::Executable, "application/octet-stream"),
+        5 => (
+            FileKind::Executable,
+            match e.as_str() {
+                "apk" => "application/vnd.android.package-archive",
+                "msi" => "application/x-msi",
+                "exe" | "com" | "scr" => "application/vnd.microsoft.portable-executable",
+                _ => "application/octet-stream",
+            },
+        ),
         _ => return None,
     };
     Some((kind, mime))
@@ -1299,7 +1320,39 @@ mod tests {
         );
         assert_eq!(
             extension_kind_mime("exe"),
-            Some((FileKind::Executable, "application/octet-stream"))
+            Some((
+                FileKind::Executable,
+                "application/vnd.microsoft.portable-executable"
+            ))
+        );
+        // Parité avec le détecteur réel.
+        assert_eq!(
+            extension_kind_mime("tsv"),
+            Some((FileKind::Document, "text/csv"))
+        );
+        assert_eq!(
+            extension_kind_mime("log"),
+            Some((FileKind::Document, "text/plain"))
+        );
+        assert_eq!(
+            extension_kind_mime("text"),
+            Some((FileKind::Document, "text/plain"))
+        );
+        assert_eq!(
+            extension_kind_mime("appx"),
+            Some((FileKind::Archive, "application/zip"))
+        );
+        assert_eq!(
+            extension_kind_mime("msix"),
+            Some((FileKind::Archive, "application/zip"))
+        );
+        assert_eq!(
+            extension_kind_mime("deb"),
+            Some((FileKind::Other, "application/octet-stream"))
+        );
+        assert_eq!(
+            extension_kind_mime("rpm"),
+            Some((FileKind::Other, "application/octet-stream"))
         );
         assert_eq!(extension_kind_mime("inconnu"), None);
         assert_eq!(extension_kind_mime(""), None);

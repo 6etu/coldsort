@@ -40,9 +40,9 @@ pub fn seed_demo(history: &History) -> Result<(), String> {
         minutes_ago: 6,
         file_name: "facture_edf_janvier_2026.pdf".into(),
         dest_rel: "Documents/Factures".into(),
-        method: Method::Analysis,
+        method: Method::Rule,
         status: Status::Moved,
-        explanation: "type réel document (PDF) · extension .pdf correspondant au dossier « Documents » · sous-dossier « Factures » : thème « Factures » détecté (« facture », « edf », « électricité » ; score 5.0)".into(),
+        explanation: "règle « Factures EDF » : extensions .pdf, mots-clés « facture », « edf » · type réel document (PDF)".into(),
         kind: FileKind::Document,
         size: 184_320,
     });
@@ -312,14 +312,13 @@ pub fn demo_plan(settings: &Settings) -> FrozenPlan {
     push_move(
         "facture_edf_janvier_2026.pdf",
         "Documents/Factures",
-        Method::Analysis,
+        Method::Rule,
         FileKind::Document,
         184_320,
-        "Le texte parle de factures → Documents",
+        "Règle « Factures EDF » : extensions .pdf, mots-clés « facture », « edf »",
         vec![
+            "règle explicite « Factures EDF » : extensions .pdf, mots-clés « facture », « edf »",
             "type réel document (PDF)",
-            "extension .pdf correspondant au dossier « Documents »",
-            "sous-dossier « Factures » : thème « Factures » détecté (« facture », « edf », « électricité »)",
         ],
         false,
     );
