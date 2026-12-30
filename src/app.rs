@@ -33,26 +33,44 @@ const MAX_CONTENT_W: f32 = 1320.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    Dashboard,
-    Configuration,
-    History,
+    Trier,
+    Plan,
+    Regles,
+    Journal,
+    Reglages,
 }
 
 impl Screen {
+    /// Alias ASCII et anciens noms acceptés (`--screen`, `--screenshot`).
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "dashboard" => Some(Screen::Dashboard),
-            "configuration" | "config" => Some(Screen::Configuration),
-            "historique" | "history" => Some(Screen::History),
+            "trier" | "dashboard" | "accueil" => Some(Screen::Trier),
+            "plan" => Some(Screen::Plan),
+            "regles" | "règles" => Some(Screen::Regles),
+            "journal" | "historique" | "history" => Some(Screen::Journal),
+            "reglages" | "réglages" | "configuration" | "config" => Some(Screen::Reglages),
             _ => None,
+        }
+    }
+
+    #[allow(dead_code)]
+    fn label(self) -> &'static str {
+        match self {
+            Screen::Trier => "trier",
+            Screen::Plan => "plan",
+            Screen::Regles => "règles",
+            Screen::Journal => "journal",
+            Screen::Reglages => "réglages",
         }
     }
 
     fn index(self) -> usize {
         match self {
-            Screen::Dashboard => 0,
-            Screen::Configuration => 1,
-            Screen::History => 2,
+            Screen::Trier => 0,
+            Screen::Plan => 1,
+            Screen::Regles => 2,
+            Screen::Journal => 3,
+            Screen::Reglages => 4,
         }
     }
 }
@@ -69,7 +87,7 @@ impl Default for AppOptions {
     fn default() -> Self {
         Self {
             demo: false,
-            initial_screen: Screen::Dashboard,
+            initial_screen: Screen::Trier,
             screenshot: None,
             data_dir: None,
         }
@@ -578,11 +596,13 @@ impl ColdSortApp {
             return;
         }
         let screen = if ctx.input(|i| i.key_pressed(egui::Key::Num1)) {
-            Some(Screen::Dashboard)
+            Some(Screen::Trier)
         } else if ctx.input(|i| i.key_pressed(egui::Key::Num2)) {
-            Some(Screen::Configuration)
+            Some(Screen::Regles)
         } else if ctx.input(|i| i.key_pressed(egui::Key::Num3)) {
-            Some(Screen::History)
+            Some(Screen::Journal)
+        } else if ctx.input(|i| i.key_pressed(egui::Key::Num4)) {
+            Some(Screen::Reglages)
         } else {
             None
         };
@@ -1129,10 +1149,37 @@ impl ColdSortApp {
     }
 }
 
-mod config;
-mod dash;
-mod history;
+mod journal;
 mod launch;
 mod modals;
+mod plan;
+mod reglages;
+mod regles;
+mod trier;
+mod widgets;
 
-use launch::{filter_entries, open_path, save_color_image};
+use widgets::{filter_entries, open_path, save_color_image};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parsing_des_ecrans_avec_alias() {
+        // Nouveaux noms.
+        assert_eq!(Screen::parse("trier"), Some(Screen::Trier));
+        assert_eq!(Screen::parse("plan"), Some(Screen::Plan));
+        assert_eq!(Screen::parse("regles"), Some(Screen::Regles));
+        assert_eq!(Screen::parse("journal"), Some(Screen::Journal));
+        assert_eq!(Screen::parse("reglages"), Some(Screen::Reglages));
+        // Anciens noms compatibles (scripts et captures existants).
+        assert_eq!(Screen::parse("dashboard"), Some(Screen::Trier));
+        assert_eq!(Screen::parse("configuration"), Some(Screen::Reglages));
+        assert_eq!(Screen::parse("config"), Some(Screen::Reglages));
+        assert_eq!(Screen::parse("historique"), Some(Screen::Journal));
+        assert_eq!(Screen::parse("history"), Some(Screen::Journal));
+        // Tolérance casse/espaces, inconnus rejetés.
+        assert_eq!(Screen::parse("  Trier "), Some(Screen::Trier));
+        assert_eq!(Screen::parse("inconnu"), None);
+    }
+}

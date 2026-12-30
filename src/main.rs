@@ -10,7 +10,7 @@ fn print_help() {
 Usage : coldsort [options]\n\n\
 Options :\n  \
   --demo                       lance l'interface avec des données de démonstration (aucune action réelle)\n  \
-  --screen <écran>             écran initial : dashboard, configuration ou historique\n  \
+  --screen <écran>             écran initial : trier, plan, regles, journal ou reglages (alias : dashboard, configuration, historique)\n  \
   --data-dir <dossier>         répertoire de données (par défaut : %APPDATA%\\ColdSort)\n  \
   --screenshot <écran> <png>   capture réelle de l'interface en mode démo puis quitte\n  \
   --version                    affiche la version\n  \
@@ -30,7 +30,7 @@ fn main() -> eframe::Result<()> {
             }
             "--screen" => {
                 if i + 1 >= args.len() {
-                    eprintln!("coldsort: --screen attend un nom d'écran (dashboard, configuration, historique)");
+                    eprintln!("coldsort: --screen attend un nom d'écran (trier, plan, regles, journal, reglages)");
                     std::process::exit(2);
                 }
                 match Screen::parse(&args[i + 1]) {

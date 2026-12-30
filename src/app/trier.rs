@@ -1,4 +1,4 @@
-use super::launch::*;
+use super::widgets::*;
 use super::*;
 
 impl ColdSortApp {
@@ -19,15 +19,27 @@ impl ColdSortApp {
                 ui::label(ui, "/ tri local des téléchargements", 11.0, ui::MUTED);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(PAGE_MARGIN);
-                    if ui::nav_tab(ui, "historique", current == Screen::History).clicked() {
-                        go = Some(Screen::History);
+                    if ui::nav_tab(ui, "réglages", current == Screen::Reglages, true).clicked() {
+                        go = Some(Screen::Reglages);
                     }
-                    if ui::nav_tab(ui, "configuration", current == Screen::Configuration).clicked()
-                    {
-                        go = Some(Screen::Configuration);
+                    if ui::nav_tab(ui, "journal", current == Screen::Journal, true).clicked() {
+                        go = Some(Screen::Journal);
                     }
-                    if ui::nav_tab(ui, "dashboard", current == Screen::Dashboard).clicked() {
-                        go = Some(Screen::Dashboard);
+                    if ui::nav_tab(ui, "règles", current == Screen::Regles, true).clicked() {
+                        go = Some(Screen::Regles);
+                    }
+                    let has_plan = self.frozen_plan.is_some();
+                    let plan_tab = ui::nav_tab(ui, "plan", current == Screen::Plan, has_plan);
+                    if has_plan && plan_tab.clicked() {
+                        go = Some(Screen::Plan);
+                    }
+                    plan_tab.on_hover_text(if has_plan {
+                        "revoir le plan de tri préparé par la dernière analyse"
+                    } else {
+                        "lancez une analyse pour préparer un plan"
+                    });
+                    if ui::nav_tab(ui, "trier", current == Screen::Trier, true).clicked() {
+                        go = Some(Screen::Trier);
                     }
                 });
             },
@@ -106,12 +118,12 @@ impl ColdSortApp {
 
     // ------------------------------------------------------------------ dashboard
 
-    pub(super) fn render_dashboard_content(&mut self, ui: &mut Ui) {
+    pub(super) fn render_trier_content(&mut self, ui: &mut Ui) {
         let mut action: Option<DashAction> = None;
 
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui::label(ui, "dashboard", 26.0, ui::TEXT);
+                ui::label(ui, "trier", 26.0, ui::TEXT);
                 ui.add_space(1.0);
                 let sub = format!(
                     "vue d'ensemble du tri · dossier surveillé : {}",
@@ -456,7 +468,7 @@ impl ColdSortApp {
             }
         });
         if go_history {
-            self.set_screen(Screen::History);
+            self.set_screen(Screen::Journal);
         }
     }
 
