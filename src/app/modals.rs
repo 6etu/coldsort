@@ -238,7 +238,7 @@ impl ColdSortApp {
                 ui.add_space(3.0);
                 ui::label(
                     ui,
-                    "extensions : le fichier doit finir par l'une d'elles — motifs * et ? acceptés",
+                    "extensions : le fichier doit finir par l'une d'elles — * remplace n'importe quelle suite de caractères, ? un seul caractère",
                     10.0,
                     ui::MUTED,
                 );
@@ -261,11 +261,11 @@ impl ColdSortApp {
                 );
                 ui.add_space(10.0);
 
-                // Section « avancé » repliable : mime, taille, priorité. Le résumé
+                // Section « avancé » repliable : type MIME, taille, priorité. Le résumé
                 // reste visible replié pour ne rien cacher silencieusement.
                 let mut summary_parts: Vec<String> = Vec::new();
                 if !ed.mime_text.trim().is_empty() {
-                    summary_parts.push(format!("mime {}", ed.mime_text.trim()));
+                    summary_parts.push(format!("type MIME {}", ed.mime_text.trim()));
                 }
                 if !ed.min_size_text.trim().is_empty() {
                     summary_parts.push(format!("taille min {} Mo", ed.min_size_text.trim()));
@@ -279,7 +279,7 @@ impl ColdSortApp {
                     summary_parts.join(" · ")
                 };
                 let adv_label = format!(
-                    "{} avancé (mime, taille, priorité) — {}",
+                    "{} avancé (type MIME, taille, priorité) — {}",
                     if ed.advanced_open { "▾" } else { "▸" },
                     adv_summary
                 );
@@ -300,7 +300,7 @@ impl ColdSortApp {
                         let mime_w = avail - 2.0 * 112.0 - 20.0;
                         ui.vertical(|ui| {
                             ui.set_width(mime_w);
-                            field_label(ui, "types mime");
+                            field_label(ui, "types MIME");
                             ui::text_input(ui, &mut ed.mime_text, "application/pdf, image/*…", mime_w);
                         });
                         ui.vertical(|ui| {
@@ -317,7 +317,7 @@ impl ColdSortApp {
                     ui.add_space(3.0);
                     ui::label(
                         ui,
-                        "types mime : ex. application/pdf, image/* — motifs * acceptés · taille : 0 = pas de limite, bornes en Mo",
+                        "types MIME : ex. application/pdf, image/* — * remplace n'importe quelle suite de caractères · taille : 0 = pas de limite, bornes en Mo",
                         10.0,
                         ui::MUTED,
                     );
@@ -665,7 +665,7 @@ impl ColdSortApp {
                     let noun = if n == 1 { "décision" } else { "décisions" };
                     self.entries.clear();
                     self.selected.clear();
-                    self.history_expanded.clear();
+                    self.history_expanded = None;
                     self.undo_feedback = None;
                     self.undo_confirm = None;
                     self.refresh_history();

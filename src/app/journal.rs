@@ -1,34 +1,32 @@
 use super::widgets::*;
 use super::*;
 use crate::model::FileKind;
+use chrono::{Datelike, Timelike};
 
 const MOIS_FR: [&str; 12] = [
     "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
     "déc.",
 ];
 
-/// Format court lisible : « 18 déc. 18:31 » (heure locale stockée dans l'historique).
+/// Format court lisible : « 18 déc. 2026 18:31 » (année incluse, sans découpe d'octets).
 fn format_date_courte(ts: &str) -> String {
     let trimmed = ts.trim();
-    let mut parts = trimmed.split_whitespace();
-    let (Some(date), Some(time)) = (parts.next(), parts.next()) else {
-        return trimmed.to_string();
-    };
-    let d: Vec<&str> = date.split('-').collect();
-    let t: Vec<&str> = time.split(':').collect();
-    if d.len() != 3 || t.len() < 2 {
-        return trimmed.to_string();
+    let parsed = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M"));
+    match parsed {
+        Ok(dt) => format!(
+            "{} {} {} {:02}:{:02}",
+            dt.day(),
+            MOIS_FR[(dt.month() - 1) as usize],
+            dt.year(),
+            dt.hour(),
+            dt.minute()
+        ),
+        Err(_) => trimmed.to_string(),
     }
-    let (Ok(day), Ok(month)) = (d[2].parse::<u32>(), d[1].parse::<usize>()) else {
-        return trimmed.to_string();
-    };
-    if !(1..=12).contains(&month) || t[0].len() < 2 || t[1].len() < 2 {
-        return trimmed.to_string();
-    }
-    format!("{day} {} {}:{}", MOIS_FR[month - 1], &t[0][..2], &t[1][..2])
 }
 
-/// Raison explicite d'annulation possible ou impossible, pour le détails d'une ligne.
+/// Raison explicite d'annulation possible ou impossible, pour le détail d'une ligne.
 /// Pour un déplacement annulable, on ne promet pas que la destination existe
 /// encore : l'annulation la revérifie et échoue proprement si le fichier a disparu.
 fn undo_reason(e: &HistoryEntry) -> String {
@@ -197,19 +195,18 @@ impl ColdSortApp {
         let mut toggle_select: Option<i64> = None;
         let mut toggle_expand: Option<i64> = None;
         let mut undo_id: Option<i64> = None;
+        let mut open_id: Option<i64> = None;
         let mut copied_path_toast = false;
         let mut load_more_clicked = false;
         let total_count = self.entries.len();
 
-        let filtered: Vec<HistoryEntry> = filter_entries(
+        // Filtrage unique, sans cloner : des références aux entrées de l'historique.
+        let filtered: Vec<&HistoryEntry> = filter_entries(
             &self.entries,
             &self.filter_text,
             self.filter_method,
             self.filter_status,
-        )
-        .into_iter()
-        .cloned()
-        .collect();
+        );
         let filtered_count = filtered.len();
         let filter_active = !self.filter_text.trim().is_empty()
             || self.filter_method.is_some()
@@ -219,10 +216,14 @@ impl ColdSortApp {
             .filter(|e| e.is_undoable())
             .map(|e| e.id)
             .collect();
-        let selected_undoable: Vec<i64> = filtered
+        let undoable_set: HashSet<i64> = undoable_visible.iter().copied().collect();
+        // La sélection est bornée aux lignes filtrées annulables et purgée des
+        // identifiants qui ne sont plus visibles.
+        self.selected.retain(|id| undoable_set.contains(id));
+        let selected_undoable: Vec<i64> = undoable_visible
             .iter()
-            .filter(|e| e.is_undoable() && self.selected.contains(&e.id))
-            .map(|e| e.id)
+            .copied()
+            .filter(|id| self.selected.contains(id))
             .collect();
         let export_csv_label = if filter_active {
             format!("csv · résultats filtrés ({filtered_count})")
@@ -247,13 +248,13 @@ impl ColdSortApp {
                 ui.add_space(1.0);
                 ui::label(
                     ui,
-                    "journal des décisions · ▸ pour le détail · double-clic pour ouvrir · chaque déplacement est réversible",
+                    "journal des décisions · ▸ détail · double-clic pour ouvrir · chaque déplacement est réversible",
                     11.5,
                     ui::MUTED,
                 );
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         // Barre d'actions sur sa propre ligne : le sous-titre et les trois
         // boutons ne se chevauchent plus à 1120 px.
         ui.horizontal(|ui| {
@@ -281,7 +282,7 @@ impl ColdSortApp {
                 export_clicked = true;
             }
         });
-        ui.add_space(12.0);
+        ui.add_space(10.0);
 
         // Barre de filtres
         let mut filter_text = self.filter_text.clone();
@@ -292,8 +293,13 @@ impl ColdSortApp {
             .iter()
             .filter(|id| self.selected.contains(id))
             .count();
-        let all_visible_selected =
-            !undoable_visible.is_empty() && selected_visible_count == undoable_visible.len();
+        let all_check_state = if undoable_visible.is_empty() || selected_visible_count == 0 {
+            CheckState::Unchecked
+        } else if selected_visible_count == undoable_visible.len() {
+            CheckState::Checked
+        } else {
+            CheckState::Partial
+        };
 
         Frame::new()
             .fill(ui::CARD)
@@ -378,13 +384,25 @@ impl ColdSortApp {
                                 clear_selection_clicked = true;
                             }
                         }
-                        let mut all_visible = all_visible_selected;
-                        if ui::checkbox_row(
-                            ui,
-                            &mut all_visible,
-                            "tout sélectionner (annulables affichés)",
-                            !undoable_visible.is_empty(),
-                        ) {
+                        let selectable = !undoable_visible.is_empty();
+                        let label_color = if selectable {
+                            ui::TEXT_SOFT
+                        } else {
+                            ui::MUTED_2
+                        };
+                        let lbl = ui.add(
+                            egui::Label::new(ui::mono(
+                                "tout sélectionner (annulables affichés)",
+                                11.0,
+                                label_color,
+                            ))
+                            .sense(Sense::click()),
+                        );
+                        if selectable && lbl.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        let box_clicked = ui::check_box(ui, all_check_state, selectable);
+                        if box_clicked || (selectable && lbl.clicked()) {
                             select_all_clicked = true;
                         }
                     });
@@ -408,7 +426,7 @@ impl ColdSortApp {
         ui.add_space(6.0);
         ui.add(
             egui::Label::new(ui::mono(
-                "méthodes : règle = règle explicite (mots-clés, mime, taille) · analyse = nature réelle, extension ou thème du contenu · ia = anciennes entrées uniquement — statuts : déplacé = déplacement réel réversible · simulé = à blanc · doublon / ignoré = laissé en place · erreur = échec, fichier conservé · déjà annulé = remis à l'origine",
+                "méthodes : règle = règle explicite (mots-clés, type MIME, taille) · analyse = nature réelle, extension ou thème du contenu · ia = anciennes entrées uniquement — statuts : déplacé = déplacement réel réversible · simulé = à blanc · doublon / ignoré = laissé en place · erreur = échec, fichier conservé · déjà annulé = remis à l'origine",
                 10.0,
                 ui::MUTED,
             ))
@@ -477,6 +495,21 @@ impl ColdSortApp {
                         ui::TEXT_SOFT,
                     );
                 }
+                if fb.successes.is_empty() && fb.failures.is_empty() && fb.failed > 0 {
+                    ui::label(
+                        ui,
+                        format!(
+                            "[erreur] {} échec{} — détail indisponible",
+                            fb.failed,
+                            accord_s(fb.failed)
+                        ),
+                        10.5,
+                        ui::TEXT_SOFT,
+                    );
+                }
+                if fb.restored == 0 && fb.failed == 0 && !fb.message.is_empty() {
+                    ui::label(ui, "aucune modification effectuée", 10.5, ui::MUTED);
+                }
             });
         }
         if close_feedback {
@@ -491,7 +524,7 @@ impl ColdSortApp {
 
         let table_h = (ui.available_height() - 4.0).max(260.0);
         let selected_snapshot = self.selected.clone();
-        let expanded_snapshot = self.history_expanded.clone();
+        let expanded_id = self.history_expanded;
         let undo_running_now = self.undo_running;
         let watched_folder_s = self.settings.watched_folder.display().to_string();
 
@@ -506,7 +539,7 @@ impl ColdSortApp {
                 let inner_w = ui.available_width();
                 let cb_w = 22.0;
                 let det_w = 36.0;
-                let date_w = 104.0;
+                let date_w = 128.0;
                 let src_w = 112.0;
                 let dest_w = 150.0;
                 let method_w = 66.0;
@@ -573,7 +606,7 @@ impl ColdSortApp {
                             );
                         },
                     );
-                } else if filtered.is_empty() {
+                } else if total_filtered == 0 {
                     let empty_h = (table_h - 110.0).max(160.0);
                     ui.allocate_ui_with_layout(
                         vec2(inner_w, empty_h),
@@ -599,7 +632,7 @@ impl ColdSortApp {
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             for e in filtered.iter().take(shown_count) {
-                                let expanded = expanded_snapshot.contains(&e.id);
+                                let expanded = expanded_id == Some(e.id);
                                 let row_rect =
                                     Rect::from_min_size(ui.cursor().min, vec2(inner_w, 44.0));
                                 let hovered = ui
@@ -625,7 +658,7 @@ impl ColdSortApp {
                                 } else if hovered {
                                     ui.painter().rect_filled(row_rect, 0.0, ui::ROW_HOVER);
                                 }
-                                let row_response = ui.allocate_ui_with_layout(
+                                let _ = ui.allocate_ui_with_layout(
                                     vec2(inner_w, 44.0),
                                     Layout::left_to_right(Align::Center),
                                     |ui| {
@@ -659,10 +692,13 @@ impl ColdSortApp {
                                                 ui.ctx()
                                                     .set_cursor_icon(egui::CursorIcon::PointingHand);
                                             }
-                                            let resp = resp.on_hover_text(if expanded {
-                                                "replier le détail"
-                                            } else {
-                                                "afficher le détail de cette décision"
+                                            let resp = resp.on_hover_ui(|ui| {
+                                                let txt = if expanded {
+                                                    "replier le détail"
+                                                } else {
+                                                    "afficher le détail de cette décision"
+                                                };
+                                                ui.label(ui::mono(txt, 10.5, ui::TEXT_SOFT));
                                             });
                                             if resp.clicked() {
                                                 toggle_expand = Some(e.id);
@@ -675,12 +711,18 @@ impl ColdSortApp {
                                                 10.5,
                                                 ui::TEXT_SOFT,
                                             )))
-                                            .on_hover_text(e.timestamp.clone());
+                                            .on_hover_ui(|ui| {
+                                                ui.label(ui::mono(
+                                                    &e.timestamp,
+                                                    10.5,
+                                                    ui::TEXT_SOFT,
+                                                ));
+                                            });
                                         });
                                         cell(ui, file_w, |ui| {
                                             ui.vertical(|ui| {
                                                 ui.spacing_mut().item_spacing.y = 1.0;
-                                                let name = truncate_chars(&e.file_name, 36);
+                                                let name = truncate_chars(&e.file_name, 34);
                                                 ui.add(
                                                     egui::Label::new(ui::mono(
                                                         name,
@@ -689,8 +731,14 @@ impl ColdSortApp {
                                                     ))
                                                     .truncate(),
                                                 )
-                                                .on_hover_text(e.file_name.clone());
-                                                let expl = truncate_chars(&e.explanation, 56);
+                                                .on_hover_ui(|ui| {
+                                                    ui.label(ui::mono(
+                                                        &e.file_name,
+                                                        10.5,
+                                                        ui::TEXT_SOFT,
+                                                    ));
+                                                });
+                                                let expl = truncate_chars(&e.explanation, 54);
                                                 ui.add(
                                                     egui::Label::new(ui::mono(
                                                         expl,
@@ -699,7 +747,16 @@ impl ColdSortApp {
                                                     ))
                                                     .truncate(),
                                                 )
-                                                .on_hover_text(e.explanation.clone());
+                                                .on_hover_ui(|ui| {
+                                                    ui.add(
+                                                        egui::Label::new(ui::mono(
+                                                            &e.explanation,
+                                                            10.0,
+                                                            ui::TEXT_SOFT,
+                                                        ))
+                                                        .wrap(),
+                                                    );
+                                                });
                                             });
                                         });
                                         cell(ui, src_w, |ui| {
@@ -708,7 +765,13 @@ impl ColdSortApp {
                                                 egui::Label::new(ui::mono(src, 10.5, ui::TEXT_SOFT))
                                                     .truncate(),
                                             )
-                                            .on_hover_text(e.source_dir.clone());
+                                            .on_hover_ui(|ui| {
+                                                ui.label(ui::mono(
+                                                    &e.source_dir,
+                                                    10.5,
+                                                    ui::TEXT_SOFT,
+                                                ));
+                                            });
                                         });
                                         cell(ui, dest_w, |ui| {
                                             let dest = if e.dest_dir.is_empty() {
@@ -723,7 +786,18 @@ impl ColdSortApp {
                                                 egui::Label::new(ui::mono(dest, 10.5, ui::TEXT_SOFT))
                                                     .truncate(),
                                             )
-                                            .on_hover_text(format!("{}\n{}", e.dest_dir, e.dest_path));
+                                            .on_hover_ui(|ui| {
+                                                ui.label(ui::mono(
+                                                    &e.dest_dir,
+                                                    10.5,
+                                                    ui::TEXT_SOFT,
+                                                ));
+                                                ui.label(ui::mono(
+                                                    &e.dest_path,
+                                                    10.5,
+                                                    ui::TEXT_SOFT,
+                                                ));
+                                            });
                                         });
                                         cell(ui, method_w, |ui| {
                                             method_chip(ui, e.method);
@@ -747,27 +821,42 @@ impl ColdSortApp {
                                                         )
                                                     })
                                                     .inner
-                                                    .on_hover_text(
-                                                        "remettre ce fichier à son emplacement d'origine",
-                                                    )
+                                                    .on_hover_ui(|ui| {
+                                                        ui.label(ui::mono(
+                                                            "remettre ce fichier à son emplacement d'origine",
+                                                            10.5,
+                                                            ui::TEXT_SOFT,
+                                                        ));
+                                                    })
                                                     .clicked();
                                                 if clicked {
                                                     undo_id = Some(e.id);
                                                 }
                                             } else {
                                                 ui::label(ui, "non annulable", 10.5, ui::MUTED)
-                                                    .on_hover_text(undo_reason(e));
+                                                    .on_hover_ui(|ui| {
+                                                        ui.label(ui::mono(
+                                                            undo_reason(e),
+                                                            10.5,
+                                                            ui::TEXT_SOFT,
+                                                        ));
+                                                    });
                                             }
                                         });
                                     },
                                 );
-                                if row_response.response.double_clicked() {
-                                    self.open_history_entry(e);
+                                let row_click = ui.interact(
+                                    row_rect,
+                                    ui.id().with(("hist_row", e.id)),
+                                    Sense::click(),
+                                );
+                                if row_click.double_clicked() {
+                                    open_id = Some(e.id);
                                 }
                                 if expanded {
                                     let sig = render_history_detail(ui, e);
                                     if sig.open {
-                                        self.open_history_entry(e);
+                                        open_id = Some(e.id);
                                     }
                                     if sig.copy {
                                         ui.ctx().copy_text(copy_path_for(e));
@@ -795,26 +884,23 @@ impl ColdSortApp {
                                         10.5,
                                         ui::MUTED,
                                     );
-                                    if ui::button_small(ui, "charger plus", BtnKind::Ghost)
-                                        .clicked()
+                                    let more_label = format!(
+                                        "afficher plus · {} restant{}",
+                                        remaining,
+                                        accord_s(remaining)
+                                    );
+                                    if ui::button_small(ui, &more_label, BtnKind::Ghost).clicked()
                                     {
                                         load_more_clicked = true;
                                     }
-                                    ui::label(
-                                        ui,
-                                        &format!(
-                                            "{} restante{} — affinez ou réinitialisez les filtres",
-                                            remaining,
-                                            accord_s(remaining)
-                                        ),
-                                        10.5,
-                                        ui::MUTED,
-                                    );
                                 });
                             }
                         });
                 }
             });
+
+        // Libère les références vers l'historique avant de muter l'état.
+        drop(filtered);
 
         if let Some(id) = toggle_select {
             if !self.selected.remove(&id) {
@@ -822,9 +908,11 @@ impl ColdSortApp {
             }
         }
         if let Some(id) = toggle_expand {
-            if !self.history_expanded.remove(&id) {
-                self.history_expanded.insert(id);
-            }
+            self.history_expanded = if self.history_expanded == Some(id) {
+                None
+            } else {
+                Some(id)
+            };
         }
         if select_all_clicked {
             let all_selected = !undoable_visible.is_empty()
@@ -850,6 +938,9 @@ impl ColdSortApp {
         }
         if let Some(id) = undo_id {
             self.start_undo(vec![id]);
+        }
+        if let Some(id) = open_id {
+            self.open_history_entry_by_id(id);
         }
         if copied_path_toast {
             self.toast("chemin copié dans le presse-papiers", ToastKind::Success);
@@ -891,8 +982,14 @@ mod tests {
 
     #[test]
     fn date_courte_francaise() {
-        assert_eq!(format_date_courte("2026-12-18 18:31:05"), "18 déc. 18:31");
-        assert_eq!(format_date_courte("2026-01-08 09:05:00"), "8 janv. 09:05");
+        assert_eq!(
+            format_date_courte("2026-12-18 18:31:05"),
+            "18 déc. 2026 18:31"
+        );
+        assert_eq!(
+            format_date_courte("2026-01-08 09:05:00"),
+            "8 janv. 2026 09:05"
+        );
         assert_eq!(format_date_courte("illisible"), "illisible");
     }
 

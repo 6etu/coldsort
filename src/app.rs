@@ -281,6 +281,11 @@ fn split_list(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Vrai si le chemin existe, en passant par `api_path` (chemins longs Windows sûrs).
+fn path_here(s: &str) -> bool {
+    !s.is_empty() && crate::engine::api_path(Path::new(s)).exists()
+}
+
 fn parse_mb(text: &str, label: &str) -> Result<f64, String> {
     let t = text.trim().replace(',', ".");
     if t.is_empty() {
@@ -349,6 +354,8 @@ struct SortResult {
 /// Retour par fichier de la dernière annulation, affiché dans le journal.
 #[derive(Clone, Debug, Default)]
 struct UndoFeedback {
+    restored: usize,
+    failed: usize,
     successes: Vec<String>,
     failures: Vec<(String, String)>,
     message: String,
@@ -411,6 +418,7 @@ pub struct ColdSortApp {
     job_lock: Arc<Mutex<()>>,
     watch_seen: Arc<Mutex<HashMap<PathBuf, Fingerprint>>>,
     watch_stop: Option<Arc<AtomicBool>>,
+    watch_wake: Arc<AtomicBool>,
     watcher_running: bool,
     tx: Sender<JobEvent>,
     rx: Receiver<JobEvent>,
@@ -421,16 +429,14 @@ pub struct ColdSortApp {
     unsorted_text: String,
     watch_interval_text: String,
     settle_text: String,
-    /// Lignes du journal dont le détail est déplié.
-    history_expanded: HashSet<i64>,
-    /// Nombre de lignes du journal affichées (pagination « charger plus »).
+    /// Ligne du journal dont le détail est déplié (une seule à la fois).
+    history_expanded: Option<i64>,
+    /// Nombre de lignes du journal affichées (pagination « afficher plus »).
     journal_limit: usize,
     /// Annulation en lot en attente de confirmation (ids).
     undo_confirm: Option<Vec<i64>>,
     /// Dernier retour d'annulation par fichier (journal).
     undo_feedback: Option<UndoFeedback>,
-    /// Noms des fichiers demandés à l'annulation en cours.
-    undo_requested_names: Vec<String>,
     picker: Option<FolderPicker>,
     target_editor: Option<TargetEditor>,
     target_delete_confirm: Option<usize>,
@@ -567,6 +573,7 @@ impl ColdSortApp {
             job_lock: Arc::new(Mutex::new(())),
             watch_seen: Arc::new(Mutex::new(HashMap::new())),
             watch_stop: None,
+            watch_wake: Arc::new(AtomicBool::new(false)),
             watcher_running: false,
             tx,
             rx,
@@ -576,11 +583,10 @@ impl ColdSortApp {
             unsorted_text,
             watch_interval_text,
             settle_text,
-            history_expanded: HashSet::new(),
+            history_expanded: None,
             journal_limit: JOURNAL_PAGE,
             undo_confirm: None,
             undo_feedback: None,
-            undo_requested_names: Vec::new(),
             picker: None,
             target_editor: None,
             target_delete_confirm: None,
@@ -727,6 +733,11 @@ impl ColdSortApp {
         if self.demo {
             return;
         }
+        if self.watcher_running {
+            // Réveille la boucle de surveillance pour qu'elle relise aussitôt
+            // les réglages (intervalle, stabilité, dossier surveillé).
+            self.watch_wake.store(true, Ordering::Relaxed);
+        }
         let want = self.settings.continuous_watch;
         if want == self.watcher_running {
             return;
@@ -746,11 +757,13 @@ impl ColdSortApp {
             let simulation = self.simulation_flag.clone();
             let job_lock = self.job_lock.clone();
             let seen = self.watch_seen.clone();
+            let wake = self.watch_wake.clone();
             let spawned = thread::Builder::new()
                 .name("coldsort-watch".into())
                 .spawn(move || {
                     run_watcher(
                         settings, db_path, log_path, tx, paused, stop, simulation, job_lock, seen,
+                        wake,
                     );
                 });
             if spawned.is_ok() {
@@ -891,21 +904,16 @@ impl ColdSortApp {
             JobEvent::UndoFinished {
                 restored,
                 failed,
+                successes,
                 failures,
                 message,
             } => {
                 self.undo_running = false;
                 self.history_dirty = true;
                 self.selected.clear();
-                let failed_names: Vec<String> = failures.iter().map(|(n, _)| n.clone()).collect();
-                let successes: Vec<String> = self
-                    .undo_requested_names
-                    .iter()
-                    .filter(|n| !failed_names.contains(n))
-                    .cloned()
-                    .collect();
-                self.undo_requested_names.clear();
                 self.undo_feedback = Some(UndoFeedback {
+                    restored,
+                    failed,
                     successes,
                     failures: failures.clone(),
                     message: message.clone(),
@@ -1009,6 +1017,7 @@ impl ColdSortApp {
             self.toast("une opération est déjà en cours", ToastKind::Info);
             return;
         }
+        self.undo_feedback = None;
         self.frozen_plan = None;
         self.plan_built_from = None;
         self.plan_selected.clear();
@@ -1138,15 +1147,7 @@ impl ColdSortApp {
         if ids.is_empty() {
             return;
         }
-        self.undo_requested_names = ids
-            .iter()
-            .filter_map(|id| {
-                self.entries
-                    .iter()
-                    .find(|e| e.id == *id)
-                    .map(|e| e.file_name.clone())
-            })
-            .collect();
+        self.undo_feedback = None;
         self.undo_running = true;
         let settings = self.settings.clone();
         let db_path = self.db_path.clone();
@@ -1189,6 +1190,7 @@ impl ColdSortApp {
             );
             return;
         };
+        self.undo_feedback = None;
         self.plan_in_progress = true;
         self.plan_hold = true;
         self.paused_flag
@@ -1293,13 +1295,13 @@ impl ColdSortApp {
     }
 
     fn open_history_entry(&mut self, entry: &HistoryEntry) {
-        let target = if !entry.dest_path.is_empty() && Path::new(&entry.dest_path).exists() {
+        let target = if path_here(&entry.dest_path) {
             PathBuf::from(&entry.dest_path)
-        } else if !entry.source_path.is_empty() && Path::new(&entry.source_path).exists() {
+        } else if path_here(&entry.source_path) {
             PathBuf::from(&entry.source_path)
-        } else if !entry.dest_dir.is_empty() && Path::new(&entry.dest_dir).exists() {
+        } else if path_here(&entry.dest_dir) {
             PathBuf::from(&entry.dest_dir)
-        } else if !entry.source_dir.is_empty() && Path::new(&entry.source_dir).exists() {
+        } else if path_here(&entry.source_dir) {
             PathBuf::from(&entry.source_dir)
         } else {
             self.toast(
@@ -1311,6 +1313,12 @@ impl ColdSortApp {
         match open_path(&target) {
             Ok(()) => {}
             Err(e) => self.toast(format!("ouverture impossible : {e}"), ToastKind::Error),
+        }
+    }
+
+    fn open_history_entry_by_id(&mut self, id: i64) {
+        if let Some(entry) = self.entries.iter().find(|e| e.id == id).cloned() {
+            self.open_history_entry(&entry);
         }
     }
 

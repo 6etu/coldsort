@@ -104,12 +104,12 @@ impl ColdSortApp {
         let mut fallback_local = self.settings.fallback_mode;
         let mut unsorted_changed = false;
         let mut unsorted_text_local = self.unsorted_text.clone();
-        let mut toggle_block = |ui: &mut Ui,
-                                value: &mut bool,
-                                label: &str,
-                                hint: &str,
-                                on_text: &str,
-                                off_text: &str|
+        let toggle_block = |ui: &mut Ui,
+                            value: &mut bool,
+                            label: &str,
+                            hint: &str,
+                            on_text: &str,
+                            off_text: &str|
          -> bool {
             let changed = toggle_option(ui, value, label, hint);
             ui.add_space(2.0);
@@ -144,7 +144,7 @@ impl ColdSortApp {
             if toggle_block(
                 ui,
                 &mut self.settings.rename_conflicts,
-                "renommer les conflits",
+                "renommer en cas de conflit",
                 "ajoute « (1) », « (2) »… au lieu d'écraser",
                 "activé : en cas de conflit de nom, le fichier est renommé « (1) », « (2) »… — aucun fichier n'est écrasé.",
                 "désactivé : en cas de conflit de nom, le déplacement échoue et le fichier reste en place (aucun écrasement).",
@@ -298,7 +298,8 @@ impl ColdSortApp {
                     ui.set_width(half);
                     field_label(ui, "intervalle de vérification (secondes)");
                     let resp = ui::text_input(ui, &mut watch_text, "3", half);
-                    if resp.changed() {
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if resp.lost_focus() || (resp.has_focus() && enter) {
                         if let Ok(v) = watch_text.trim().parse::<u64>() {
                             if (1..=3600).contains(&v)
                                 && v != self.settings.watch_interval_secs
@@ -320,7 +321,8 @@ impl ColdSortApp {
                     ui.set_width(half);
                     field_label(ui, "stabilité requise (secondes)");
                     let resp = ui::text_input(ui, &mut settle_text, "2", half);
-                    if resp.changed() {
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if resp.lost_focus() || (resp.has_focus() && enter) {
                         if let Ok(v) = settle_text.trim().parse::<u64>() {
                             if v <= 120 && v != self.settings.settle_secs {
                                 self.settings.settle_secs = v;
@@ -413,8 +415,9 @@ impl ColdSortApp {
                 if let Some(path) = &exe_path {
                     ui.add_space(2.0);
                     let bin = format!("binaire : {}", path.display());
-                    ui::label(ui, truncate_chars(&bin, 84), 10.0, ui::MUTED)
-                        .on_hover_text(path.display().to_string());
+                    ui::label(ui, truncate_chars(&bin, 48), 10.0, ui::MUTED).on_hover_ui(|ui| {
+                        ui.label(ui::mono(path.display().to_string(), 10.5, ui::TEXT_SOFT));
+                    });
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {

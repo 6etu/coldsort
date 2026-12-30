@@ -8,6 +8,8 @@ use notify::{RecursiveMode, Watcher};
 pub struct UndoReport {
     pub restored: usize,
     pub failed: usize,
+    /// Fichiers réellement restaurés (nom d'origine).
+    pub successes: Vec<String>,
     /// Échec par fichier : (nom du fichier, raison en français).
     pub failures: Vec<(String, String)>,
     /// Résumé lisible calculé à la fin (restauration/échecs).
@@ -154,6 +156,7 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
         };
         let _ = append_log(ctx.log_path, &undo_entry, "annulé");
         report.restored += 1;
+        report.successes.push(name);
     }
     report.message = report.summary();
     report
@@ -307,6 +310,7 @@ pub fn worker_undo(
         let _ = tx.send(JobEvent::UndoFinished {
             restored: 0,
             failed: ids.len(),
+            successes: Vec::new(),
             failures: Vec::new(),
             message: "historique indisponible".into(),
         });
@@ -325,6 +329,7 @@ pub fn worker_undo(
     let _ = tx.send(JobEvent::UndoFinished {
         restored: report.restored,
         failed: report.failed,
+        successes: report.successes,
         failures: report.failures,
         message: report.message,
     });
@@ -343,6 +348,7 @@ pub fn run_watcher(
     simulation: Arc<AtomicBool>,
     job_lock: Arc<Mutex<()>>,
     seen: Arc<Mutex<HashMap<PathBuf, Fingerprint>>>,
+    wake: Arc<AtomicBool>,
 ) {
     let Some(history) = open_worker_history(&db_path, &tx) else {
         return;
@@ -352,7 +358,6 @@ pub fn run_watcher(
 
     // Surveillance par événements : l'événement ne remplace pas la stabilité, il déclenche
     // simplement une passe plus vite que le polling. En cas d'échec, le polling continue.
-    let wake = Arc::new(AtomicBool::new(false));
     let wake_loop = wake.clone();
     let mut watcher: Option<notify::RecommendedWatcher> =
         notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -379,7 +384,7 @@ pub fn run_watcher(
         }
         let immediate_event = wake.swap(false, Ordering::Relaxed);
         if !s.continuous_watch || paused.load(Ordering::Relaxed) {
-            sleep_interruptible(Duration::from_millis(300), &stop);
+            sleep_interruptible(Duration::from_millis(300), &stop, &wake);
             continue;
         }
 
@@ -491,15 +496,16 @@ pub fn run_watcher(
 
         let interval = Duration::from_secs(s.watch_interval_secs.clamp(1, 3600));
         if !immediate_event {
-            sleep_interruptible(interval, &stop);
+            sleep_interruptible(interval, &stop, &wake);
         }
     }
 }
 
-fn sleep_interruptible(total: Duration, stop: &Arc<AtomicBool>) {
+fn sleep_interruptible(total: Duration, stop: &Arc<AtomicBool>, wake: &Arc<AtomicBool>) {
     let step = Duration::from_millis(150);
     let start = Instant::now();
-    while start.elapsed() < total && !stop.load(Ordering::Relaxed) {
+    while start.elapsed() < total && !stop.load(Ordering::Relaxed) && !wake.load(Ordering::Relaxed)
+    {
         std::thread::sleep(step.min(total.saturating_sub(start.elapsed())));
     }
 }

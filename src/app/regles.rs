@@ -44,16 +44,6 @@ impl ColdSortApp {
                     }
                 });
             });
-            if !warnings.is_empty() {
-                ui.add_space(8.0);
-                for w in &warnings {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        ui::label(ui, "[attention]", 11.0, ui::TEXT);
-                        ui.add(egui::Label::new(ui::mono(w, 11.0, ui::TEXT_SOFT)).wrap());
-                    });
-                }
-            }
             ui.add_space(8.0);
             for (idx, target) in self.settings.targets.iter().enumerate() {
                 if let Some(a) = render_target_row(ui, idx, target, total) {
@@ -71,11 +61,21 @@ impl ColdSortApp {
             ui.add_space(8.0);
             ui::label(
                 ui,
-                "les règles avec mots-clés, mime ou taille (testées en premier) passent avant les extensions · réordonnez avec monter / descendre",
+                "les règles avec mots-clés, type MIME ou taille (testées en premier) passent avant les extensions · réordonnez avec monter / descendre",
                 10.0,
                 ui::MUTED,
             );
         });
+        if !warnings.is_empty() {
+            ui.add_space(8.0);
+            for w in &warnings {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui::label(ui, "[attention]", 11.0, ui::TEXT);
+                    ui.add(egui::Label::new(ui::mono(w, 11.0, ui::TEXT_SOFT)).wrap());
+                });
+            }
+        }
 
         if add_clicked {
             self.open_target_editor(None);
@@ -122,7 +122,7 @@ impl ColdSortApp {
             ui.add_space(4.0);
             ui::label(
                 ui,
-                "saisissez un nom de fichier avec son extension · rien n'est déplacé ni enregistré",
+                "saisissez un nom de fichier complet, extension comprise (ex. facture_edf.pdf) · rien n'est déplacé ni enregistré",
                 10.0,
                 ui::MUTED,
             );
@@ -185,11 +185,11 @@ impl ColdSortApp {
                 ),
                 NameRole::DiversFallback => (
                     format!("repli : « {tname} » (dossier Divers)"),
-                    "aucune règle ne correspond au nom",
+                    "aucune règle ne correspond au nom — repli « dossier Divers » configuré dans l'écran réglages",
                 ),
                 NameRole::Unsorted => (
                     "repli : dossier non trié".to_string(),
-                    "aucune règle ne correspond au nom",
+                    "aucune règle ne correspond au nom — repli « dossier non trié » configuré dans l'écran réglages",
                 ),
             };
             ui::label(ui, &line, 12.0, ui::TEXT);
@@ -432,7 +432,7 @@ mod tests {
         let mut s = Settings::default_for(PathBuf::from("C:/Users/Teo/Downloads"));
         let mut factures = TargetFolder::new(
             "Factures EDF",
-            PathBuf::from("C:/Users/Teo/Downloads/ColdSort/Factures"),
+            PathBuf::from("C:/Users/Teo/Downloads/ColdSort/Documents/Factures"),
             FolderKind::Documents,
         );
         factures.keywords = vec!["facture".into(), "edf".into()];
