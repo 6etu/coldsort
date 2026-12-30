@@ -483,10 +483,11 @@ mod tests {
         let w = t.winner.expect("candidat");
         assert_eq!(w.role, NameRole::SizeUndetermined);
         assert_eq!(w.target, Some(0));
-        // Sans borne de taille, la même règle gagne franchement.
+        // Sans borne de taille, la règle n'est plus explicite : elle gagne
+        // par correspondance d'extension (dossier de type vidéos).
         s.targets[0].max_size_mb = 0.0;
         let t = name_only_test(&s, "film.mp4");
-        assert_eq!(t.winner.expect("gagnant").role, NameRole::Explicit);
+        assert_eq!(t.winner.expect("gagnant").role, NameRole::ByExtension);
     }
 
     #[test]
