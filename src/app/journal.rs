@@ -118,7 +118,7 @@ fn render_history_detail(ui: &mut Ui, e: &HistoryEntry) -> DetailSignals {
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui::label(ui, "explication complète", 10.0, ui::MUTED);
+            ui::label(ui, "pourquoi ce fichier est là ?", 10.0, ui::MUTED);
             ui.add(egui::Label::new(ui::mono(&e.explanation, 11.0, ui::TEXT_SOFT)).wrap());
             ui.add_space(6.0);
             ui::label(ui, &format!("source : {source}"), 10.5, ui::TEXT_SOFT);
@@ -270,7 +270,7 @@ impl ColdSortApp {
                 ui.add_space(1.0);
                 ui::label(
                     ui,
-                    "journal des décisions · ▸ détail · double-clic pour ouvrir · chaque déplacement est réversible",
+                    "journal des décisions · ▸ détail · double-clic pour ouvrir dans l'Explorateur · chaque déplacement est réversible",
                     11.5,
                     ui::MUTED,
                 );
@@ -449,8 +449,8 @@ impl ColdSortApp {
         ui.add(
             egui::Label::new(ui::mono(
                 "méthodes : règle = règle explicite (mots-clés, type MIME, taille) · analyse = nature réelle, extension ou thème du contenu · ia = anciennes entrées uniquement — statuts : déplacé = déplacement réel réversible · simulé = à blanc · doublon / ignoré = laissé en place · erreur = échec, fichier conservé · déjà annulé = remis à l'origine",
-                10.0,
-                ui::MUTED,
+                10.5,
+                ui::TEXT_SOFT,
             ))
             .wrap(),
         );

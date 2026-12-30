@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use coldsort::app::{parse_window_size, AppOptions, ColdSortApp, Screen};
+use coldsort::app::{parse_window_size, AppOptions, ColdSortApp, Screen, WINDOW_MIN_SIZE};
 use eframe::egui;
 use std::path::PathBuf;
 
@@ -10,7 +10,7 @@ fn print_help() {
 Usage : coldsort [options]\n\n\
 Options :\n  \
   --demo                       lance l'interface avec des données de démonstration (aucune action réelle)\n  \
-  --screen <écran>             écran initial : trier, plan, regles, journal ou reglages (alias : dashboard, configuration, historique)\n  \
+  --screen <écran>             écran initial : trier, plan, regles, journal ou reglages (alias : dashboard, accueil, configuration, historique)\n  \
   --window-size <LxH>          taille de la fenêtre au lancement (défaut : 1360x850, minimum : 1120x700)\n  \
   --data-dir <dossier>         répertoire de données (par défaut : %APPDATA%\\ColdSort)\n  \
   --screenshot <écran> <png>   capture réelle de l'interface en mode démo puis quitte\n  \
@@ -101,7 +101,7 @@ fn main() -> eframe::Result<()> {
 
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size(egui::vec2(opts.window_size.0, opts.window_size.1))
-        .with_min_inner_size(egui::vec2(1120.0, 700.0))
+        .with_min_inner_size(egui::vec2(WINDOW_MIN_SIZE.0, WINDOW_MIN_SIZE.1))
         .with_title("coldsort")
         .with_app_id("coldsort");
     let native_options = eframe::NativeOptions {

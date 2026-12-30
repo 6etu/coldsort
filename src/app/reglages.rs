@@ -113,7 +113,14 @@ impl ColdSortApp {
          -> bool {
             let changed = toggle_option(ui, value, label, hint);
             ui.add_space(2.0);
-            ui::label(ui, if *value { on_text } else { off_text }, 10.0, ui::MUTED);
+            ui.add(
+                egui::Label::new(ui::mono(
+                    if *value { on_text } else { off_text },
+                    10.0,
+                    ui::MUTED,
+                ))
+                .wrap(),
+            );
             ui.add_space(8.0);
             changed
         };
@@ -155,8 +162,8 @@ impl ColdSortApp {
                 ui,
                 &mut self.settings.detect_duplicates,
                 "détecter les doublons",
-                "compare les empreintes SHA-256 et ignore les copies",
-                "activé : les copies identiques (empreinte SHA-256, et images visuellement proches) sont signalées comme doublons et laissées en place.",
+                "compare l'empreinte SHA-256 (signature du contenu) et ignore les copies",
+                "activé : les copies identiques (même empreinte SHA-256, signature du contenu ; images visuellement proches par empreinte perceptuelle) sont signalées comme doublons et laissées en place.",
                 "désactivé : aucune empreinte n'est comparée — les doublons ne sont pas signalés et sont triés comme les autres fichiers.",
             ) {
                 options_changed = true;
@@ -310,11 +317,13 @@ impl ColdSortApp {
                         }
                     }
                     ui.add_space(3.0);
-                    ui::label(
-                        ui,
-                        "la surveillance vérifie le dossier à cet intervalle (1 à 3600 s).",
-                        10.0,
-                        ui::MUTED,
+                    ui.add(
+                        egui::Label::new(ui::mono(
+                            "la surveillance vérifie le dossier à cet intervalle (1 à 3600 s).",
+                            10.0,
+                            ui::MUTED,
+                        ))
+                        .wrap(),
                     );
                 });
                 ui.vertical(|ui| {
@@ -331,11 +340,13 @@ impl ColdSortApp {
                         }
                     }
                     ui.add_space(3.0);
-                    ui::label(
-                        ui,
-                        "un fichier n'est trié qu'après être resté inchangé pendant ce délai (0 à 120 s, 0 = immédiat).",
-                        10.0,
-                        ui::MUTED,
+                    ui.add(
+                        egui::Label::new(ui::mono(
+                            "un fichier n'est trié qu'après être resté inchangé pendant ce délai (0 à 120 s, 0 = immédiat).",
+                            10.0,
+                            ui::MUTED,
+                        ))
+                        .wrap(),
                     );
                 });
             });
@@ -355,22 +366,22 @@ impl ColdSortApp {
                 .unwrap_or(false);
             if !w_valid || !s_valid {
                 ui.add_space(4.0);
-                ui::label(
-                    ui,
-                    "[attention] intervalles invalides : valeurs précédentes conservées (intervalle 1–3600 s, stabilité 0–120 s)",
-                    10.5,
-                    ui::TEXT_SOFT,
+                ui.add(
+                    egui::Label::new(ui::mono(
+                        "[attention] intervalles invalides : valeurs précédentes conservées (intervalle 1–3600 s, stabilité 0–120 s)",
+                        10.5,
+                        ui::TEXT_SOFT,
+                    ))
+                    .wrap(),
                 );
             }
             ui.add_space(4.0);
-            ui::label(
-                ui,
-                &format!(
-                    "conséquence : vérification toutes les {} s · fichier trié après {} s sans modification — utilisés quand la surveillance continue est active.",
-                    self.settings.watch_interval_secs, self.settings.settle_secs
-                ),
-                10.0,
-                ui::MUTED,
+            let consequence = format!(
+                "conséquence : vérification toutes les {} s · fichier trié après {} s sans modification — utilisés quand la surveillance continue est active.",
+                self.settings.watch_interval_secs, self.settings.settle_secs
+            );
+            ui.add(
+                egui::Label::new(ui::mono(consequence, 10.0, ui::MUTED)).wrap(),
             );
         });
         if intervals_changed {
@@ -414,7 +425,7 @@ impl ColdSortApp {
                 );
                 if let Some(path) = &exe_path {
                     ui.add_space(2.0);
-                    let bin = format!("binaire : {}", path.display());
+                    let bin = format!("ColdSort est lancé depuis : {}", path.display());
                     ui::label(ui, truncate_chars(&bin, 48), 10.0, ui::MUTED).on_hover_ui(|ui| {
                         ui.label(ui::mono(path.display().to_string(), 10.5, ui::TEXT_SOFT));
                     });
@@ -427,12 +438,7 @@ impl ColdSortApp {
                     {
                         autostart_update = true;
                     }
-                    ui::label(
-                        ui,
-                        "si le binaire a été déplacé ou remplacé",
-                        10.0,
-                        ui::MUTED,
-                    );
+                    ui::label(ui, "si ColdSort a été déplacé ou remplacé", 10.0, ui::MUTED);
                 });
             } else {
                 ui::label(
@@ -474,7 +480,7 @@ impl ColdSortApp {
         }
         if autostart_update {
             match crate::autostart::update() {
-                Ok(()) => self.toast("chemin du binaire mis à jour", ToastKind::Success),
+                Ok(()) => self.toast("chemin de ColdSort mis à jour", ToastKind::Success),
                 Err(e) => self.toast(format!("mise à jour impossible : {e}"), ToastKind::Error),
             }
         }
