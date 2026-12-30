@@ -1,7 +1,7 @@
 use super::*;
 
 impl eframe::App for ColdSortApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         while let Ok(ev) = self.rx.try_recv() {
             self.handle_event(ev);
         }
@@ -20,8 +20,26 @@ impl eframe::App for ColdSortApp {
         }
         self.handle_screenshot_events(ctx);
 
+        // Enregistrer le HWND de la fenêtre principale pour le thread tray :
+        // cachée, elle ne reçoit aucun WM_PAINT, donc aucun update() ne
+        // viendrait drainer le canal sans le ShowWindow du thread tray
+        // (voir src/tray.rs, cause racine).
+        #[cfg(windows)]
+        let main_hwnd = {
+            use raw_window_handle::HasWindowHandle;
+            match frame.window_handle().map(|h| h.as_raw().clone()) {
+                Ok(raw_window_handle::RawWindowHandle::Win32(w)) => w.hwnd.get() as usize,
+                _ => 0,
+            }
+        };
+        #[cfg(not(windows))]
+        let main_hwnd = 0usize;
+        if let Some(t) = &self.tray {
+            t.set_main_hwnd(main_hwnd);
+        }
+
         // Drainer toutes les actions tray en attente (le thread dédié les
-        // pousse dans un canal local et réveille egui même fenêtre cachée).
+        // pousse dans un canal local et réveille la fenêtre même cachée).
         // Quit a priorité et termine la boucle : on s'arrête dès qu'il est vu.
         while let Some(action) = self.tray.as_mut().and_then(|t| t.poll()) {
             match action {

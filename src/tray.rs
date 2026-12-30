@@ -1,21 +1,36 @@
 //! Icône dans la barre des tâches (tray) avec un menu minimal.
 //!
-//! Cause racine du bug « boutons tray inactifs quand la fenêtre est cachée » :
-//! les événements tray/menu sont lus par `try_recv` dans `TrayManager::poll`,
-//! appelé uniquement depuis `update()` egui. Or, fenêtre cachée, eframe met
-//! la boucle d'événements en attente (`ControlFlow::Wait`) et ne repeint plus
-//! que sur demande différée : `update()` n'arrive plus (ou trop tard), les
-//! messages Win32 du tray ne sont jamais pompés/lus, donc ni le clic gauche
-//! ni le menu « Ouvrir »/« Quitter » n'ont d'effet.
-//!
+//! Cause racine du bug « boutons tray inactifs quand la fenêtre est cachée »
+//! (prouvée dans les sources winit-0.30.13/eframe-0.31.1) : les événements
+//! tray/menu sont lus par `TrayManager::poll`, appelé uniquement depuis
+//! `update()` egui. Or `update()` ne tourne que sur un `RedrawRequested`
+//! winit, lui-même produit par un `WM_PAINT` — et une fenêtre invisible ne
+//! reçoit pas de `WM_PAINT` (commentaire winit `event_loop.rs` : « The
+//! window technically has to be visible to receive WM_PAINT messages »).
+//! Fenêtre cachée, `request_repaint` (même depuis un thread tiers, via
+//! `RedrawWindow(RDW_INTERNALPAINT)`) est donc avalé : la boucle dort en
+//! `ControlFlow::Wait`, `update()` ne tourne plus, `poll()` ne draine jamais
+//! — d'où « rien ne se passe » pour le clic gauche comme pour le menu.
+//! Les messages tray, eux, sont bien pompés par le thread UI en attente
+//! (`GetMessage`) : le menu s'affiche et se referme, les événements arrivent
+//! bien jusqu'au thread de forwarding ci-dessous.
+//
 //! Correctif : un thread dédié bloque sur les canaux d'événements globaux
 //! tray-icon/muda (receivers clonés, multi-consumers crossbeam), traduit
 //! chaque événement en [`TrayAction`], le pousse dans un canal local lu par
-//! le thread UI, puis réveille egui via `Context::request_repaint` — ce qui
-//! fait sortir la boucle de `Wait` et déclenche un `update()` immédiat, même
-//! fenêtre cachée. Le thread UI ne fait plus que drainer le canal local.
+//! le thread UI, puis réveille la fenêtre principale AVANT de demander un
+//! repaint : sous Windows, `ShowWindow(SW_SHOW)` (+ `SetForegroundWindow`
+//! pour « Ouvrir ») rend la fenêtre à nouveau visible, donc le `WM_PAINT`
+//! et le `RedrawRequested` suivants déclenchent bien un `update()` immédiat
+//! qui draine le canal. Le HWND est enregistré par le thread UI à chaque
+//! frame (`set_main_hwnd`, depuis `eframe::Frame`).
+//
+//! Diagnostic : poser la variable d'environnement `COLDSORT_TRAY_DEBUG`
+//! pour journaliser chaque étape (événement reçu, action traduite, envoi au
+//! canal, réveil fenêtre, `poll()` qui draine) dans
+//! `%TEMP%\coldsort-tray.log`. Désactivé par défaut, aucun coût.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -30,6 +45,58 @@ use tray_icon::{Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 pub enum TrayAction {
     Show,
     Quit,
+}
+
+/// Journal de diagnostic tray, actif seulement si `COLDSORT_TRAY_DEBUG` est
+/// posée : append dans `%TEMP%\coldsort-tray.log` (une ligne par étape de la
+/// chaîne événement → action → canal → réveil → `poll()`). Silencieux et sans
+/// coût par défaut (test d'un `OnceLock`).
+#[cfg(any(windows, target_os = "linux"))]
+fn tray_debug(msg: &str) {
+    use std::io::Write;
+    use std::sync::OnceLock;
+
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let enabled = *ENABLED.get_or_init(|| std::env::var_os("COLDSORT_TRAY_DEBUG").is_some());
+    if !enabled {
+        return;
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join("coldsort-tray.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "[{secs}] {msg}");
+    }
+}
+
+/// Réveille la fenêtre principale avant le `request_repaint` du thread tray :
+/// fenêtre invisible ⇒ pas de `WM_PAINT` ⇒ pas de `RedrawRequested` ⇒
+/// `update()`/`poll()` ne tournent jamais (cause racine, voir l'en-tête).
+/// `ShowWindow(SW_SHOW)` la rend visible pour que le repaint produise bien
+/// un passage ; `SetForegroundWindow` en plus pour « Ouvrir » afin de la
+/// passer au premier plan. No-op si le HWND n'est pas encore enregistré.
+#[cfg(windows)]
+fn wake_main_window(hwnd: usize, action: TrayAction) {
+    tray_debug(&format!(
+        "reveil fenetre : hwnd={hwnd:#x} action={action:?}"
+    ));
+    if hwnd == 0 {
+        return;
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, SW_SHOW};
+    let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+    unsafe {
+        ShowWindow(hwnd, SW_SHOW);
+        if action == TrayAction::Show {
+            SetForegroundWindow(hwnd);
+        }
+    }
 }
 
 /// Traduit un événement d'icône tray en action, si pertinent.
@@ -83,6 +150,10 @@ pub struct TrayManager {
     forward_thread: Option<JoinHandle<()>>,
     /// Arrêt demandé du thread de forwarding (testé à chaque réveil borné).
     stop: Arc<AtomicBool>,
+    /// HWND de la fenêtre principale (0 = inconnu), enregistré par le thread
+    /// UI à chaque frame ; lu par le thread tray pour la réveiller quand elle
+    /// est cachée (voir [`wake_main_window`]). Sur Linux, jamais rempli.
+    main_hwnd: Arc<AtomicUsize>,
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -129,6 +200,8 @@ impl TrayManager {
         let show_id_str = show_id.0.clone();
         let quit_id_str = quit_id.0.clone();
         let action_tx_fwd = action_tx.clone();
+        let main_hwnd = Arc::new(AtomicUsize::new(0));
+        let main_hwnd_fwd = Arc::clone(&main_hwnd);
         let forward_thread = thread::Builder::new()
             .name("coldsort-tray-forward".to_string())
             .spawn(move || {
@@ -138,17 +211,25 @@ impl TrayManager {
                     if stop_fwd.load(Ordering::Relaxed) {
                         break;
                     }
+                    #[cfg(not(windows))]
+                    let _ = &main_hwnd_fwd;
                     select! {
                         recv(tray_rx) -> msg => {
                             if let Ok(ev) = msg {
+                                tray_debug(&format!("evenement tray recu : {ev:?}"));
                                 if let Some(action) = tray_event_action(&ev) {
+                                    tray_debug(&format!("action traduite : {action:?}"));
                                     if action_tx_fwd.send(action).is_err() {
                                         break;
                                     }
-                                    // Réveil egui depuis ce thread : déclenche
-                                    // un `update()` immédiat même si la boucle
-                                    // dormait en `ControlFlow::Wait` (fenêtre
-                                    // cachée).
+                                    // Réveil AVANT le repaint : fenêtre cachée,
+                                    // aucun WM_PAINT ne viendra sans ce
+                                    // ShowWindow (voir wake_main_window).
+                                    #[cfg(windows)]
+                                    wake_main_window(
+                                        main_hwnd_fwd.load(Ordering::Relaxed),
+                                        action,
+                                    );
                                     if let Some(ctx) = &ctx {
                                         ctx.request_repaint();
                                     }
@@ -157,12 +238,22 @@ impl TrayManager {
                         }
                         recv(menu_rx) -> msg => {
                             if let Ok(ev) = msg {
+                                tray_debug(&format!(
+                                    "evenement menu recu : id={}",
+                                    ev.id.as_ref()
+                                ));
                                 if let Some(action) =
                                     menu_event_action(&ev.id, &show_id_str, &quit_id_str)
                                 {
+                                    tray_debug(&format!("action traduite : {action:?}"));
                                     if action_tx_fwd.send(action).is_err() {
                                         break;
                                     }
+                                    #[cfg(windows)]
+                                    wake_main_window(
+                                        main_hwnd_fwd.load(Ordering::Relaxed),
+                                        action,
+                                    );
                                     if let Some(ctx) = &ctx {
                                         ctx.request_repaint();
                                     }
@@ -189,13 +280,25 @@ impl TrayManager {
             action_rx,
             forward_thread,
             stop,
+            main_hwnd,
         })
+    }
+
+    /// Enregistre le HWND de la fenêtre principale (thread UI, à chaque
+    /// frame) pour que le thread tray puisse la réveiller quand elle est
+    /// cachée. 0 = inconnu (réveil ignoré).
+    pub fn set_main_hwnd(&self, hwnd: usize) {
+        self.main_hwnd.store(hwnd, Ordering::Relaxed);
     }
 
     /// Draine le canal local des actions déjà traduites par le thread dédié.
     /// Appelé depuis `update()` : ne bloque jamais.
     pub fn poll(&mut self) -> Option<TrayAction> {
-        self.action_rx.try_recv().ok()
+        let action = self.action_rx.try_recv().ok();
+        if let Some(action) = action {
+            tray_debug(&format!("poll() draine : {action:?}"));
+        }
+        action
     }
 }
 
@@ -221,6 +324,8 @@ impl TrayManager {
     pub fn poll(&mut self) -> Option<TrayAction> {
         None
     }
+
+    pub fn set_main_hwnd(&self, _hwnd: usize) {}
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -387,6 +492,20 @@ mod tests {
         assert_eq!(rx.try_recv().ok(), Some(TrayAction::Quit));
         assert_eq!(rx.try_recv().ok(), Some(TrayAction::Show));
         assert_eq!(rx.try_recv().ok(), None);
+    }
+
+    #[test]
+    fn debug_desactive_par_defaut_ne_cree_pas_de_fichier() {
+        // Sans COLDSORT_TRAY_DEBUG, tray_debug ne doit rien écrire.
+        if std::env::var_os("COLDSORT_TRAY_DEBUG").is_some() {
+            return;
+        }
+        let path = std::env::temp_dir().join("coldsort-tray.log");
+        let existed_before = path.exists();
+        tray_debug("test desactive");
+        if !existed_before {
+            assert!(!path.exists());
+        }
     }
 
     #[test]

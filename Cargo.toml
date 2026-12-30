@@ -28,6 +28,12 @@ tray-icon = "0.28.0"
 # transitive de tray-icon/muda — épinglée ici pour l'utiliser directement.
 crossbeam-channel = "0.5"
 
+# Réveil de la fenêtre principale depuis le thread tray quand elle est
+# cachée (voir src/tray.rs) : HWND via eframe::Frame, ShowWindow windows-sys.
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

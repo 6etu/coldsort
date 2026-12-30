@@ -439,12 +439,14 @@ dependencies = [
  "notify",
  "pdf-extract",
  "quick-xml 0.37.5",
+ "raw-window-handle",
  "rusqlite",
  "serde",
  "serde_json",
  "sha2",
  "toml 0.8.23",
  "tray-icon",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
