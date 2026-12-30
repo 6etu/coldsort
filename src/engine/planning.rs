@@ -3,6 +3,12 @@
 use super::*;
 
 fn explicit_criteria_text(t: &TargetFolder) -> String {
+    explicit_criteria_text_lang(t, crate::i18n::Lang::Fr)
+}
+
+fn explicit_criteria_text_lang(t: &TargetFolder, lang: crate::i18n::Lang) -> String {
+    use crate::i18n::Lang;
+    let tr = |fr: &'static str, en: &'static str| lang.tr(fr, en);
     let mut parts: Vec<String> = Vec::new();
     if !t.extensions.is_empty() {
         let shown: Vec<String> = t
@@ -29,18 +35,21 @@ fn explicit_criteria_text(t: &TargetFolder) -> String {
             .map(|k| format!("« {k} »"))
             .collect();
         if t.keywords.len() > 4 {
-            parts.push(format!(
-                "mots-clés {} (+{})",
-                shown.join(", "),
-                t.keywords.len() - 4
-            ));
+            parts.push(match lang {
+                Lang::Fr => format!("mots-clés {} (+{})", shown.join(", "), t.keywords.len() - 4),
+                Lang::En => format!("keywords {} (+{})", shown.join(", "), t.keywords.len() - 4),
+            });
         } else {
-            parts.push(format!("mots-clés {}", shown.join(", ")));
+            parts.push(match lang {
+                Lang::Fr => format!("mots-clés {}", shown.join(", ")),
+                Lang::En => format!("keywords {}", shown.join(", ")),
+            });
         }
     }
     if !t.mime_types.is_empty() {
         parts.push(format!(
-            "types MIME {}",
+            "{} {}",
+            tr("types MIME", "MIME types"),
             t.mime_types
                 .iter()
                 .take(3)
@@ -50,20 +59,28 @@ fn explicit_criteria_text(t: &TargetFolder) -> String {
         ));
     }
     if t.min_size_mb > 0.0 {
-        parts.push(format!("taille ≥ {} Mo", fmt_mb(t.min_size_mb)));
+        parts.push(match lang {
+            Lang::Fr => format!("taille ≥ {} Mo", fmt_mb(t.min_size_mb)),
+            Lang::En => format!(
+                "size ≥ {} MB",
+                crate::i18n::fmt_mb_lang(lang, t.min_size_mb)
+            ),
+        });
     }
     if t.max_size_mb > 0.0 {
-        parts.push(format!("taille ≤ {} Mo", fmt_mb(t.max_size_mb)));
+        parts.push(match lang {
+            Lang::Fr => format!("taille ≤ {} Mo", fmt_mb(t.max_size_mb)),
+            Lang::En => format!(
+                "size ≤ {} MB",
+                crate::i18n::fmt_mb_lang(lang, t.max_size_mb)
+            ),
+        });
     }
     parts.join(", ")
 }
 
 fn fmt_mb(v: f64) -> String {
-    if (v.fract()).abs() < f64::EPSILON {
-        format!("{v:.0}")
-    } else {
-        format!("{v:.1}").replace('.', ",")
-    }
+    crate::i18n::fmt_mb_lang(crate::i18n::Lang::Fr, v)
 }
 
 /// Compose le texte journalisé historique à partir des preuves d'un choix.
@@ -119,7 +136,9 @@ pub(super) fn plan_choice(
     let kind = detected.kind;
     let size_mb = size_bytes as f64 / (1024.0 * 1024.0);
     let raw_haystack = format!("{file_name} {}", text.unwrap_or(""));
-    let type_label = detected.type_label();
+    let lang = settings.lang;
+    let type_label = detected.type_label_lang(lang);
+    let tr = |fr: &'static str, en: &'static str| lang.tr(fr, en);
 
     // 4) Règles explicites (mots-clés, MIME, taille) : toujours prioritaires, dans l'ordre de la liste.
     if let Some(target) = settings.targets.iter().find(|t| {
@@ -128,24 +147,46 @@ pub(super) fn plan_choice(
             && t.matches_conditions(ext, &detected.mime, size_mb, &raw_haystack)
     }) {
         let mut dest = target.path.clone();
-        let criteria = explicit_criteria_text(target);
+        let criteria = explicit_criteria_text_lang(target, lang);
         let mut preuves = vec![
-            format!("règle explicite « {} » : {}", target.name, criteria),
-            format!("type réel {type_label}"),
+            match lang {
+                crate::i18n::Lang::Fr => {
+                    format!("règle explicite « {} » : {}", target.name, criteria)
+                }
+                crate::i18n::Lang::En => {
+                    format!("explicit rule \"{}\" : {}", target.name, criteria)
+                }
+            },
+            match lang {
+                crate::i18n::Lang::Fr => format!("type réel {type_label}"),
+                crate::i18n::Lang::En => format!("real type {type_label}"),
+            },
         ];
         if target.subfolders && target.kind == FolderKind::Documents {
             if let Some(folder) = theme.folder {
                 dest.push(folder);
-                preuves.push(format!(
-                    "sous-dossier « {folder} » ({})",
-                    theme.explanation()
-                ));
+                preuves.push(match lang {
+                    crate::i18n::Lang::Fr => format!(
+                        "sous-dossier « {folder} » ({})",
+                        theme.explanation_lang(lang)
+                    ),
+                    crate::i18n::Lang::En => {
+                        format!("subfolder \"{folder}\" ({})", theme.explanation_lang(lang))
+                    }
+                });
             }
         }
         return build_choice(
             dest,
             Method::Rule,
-            format!("règle « {} » : {}", target.name, criteria),
+            match lang {
+                crate::i18n::Lang::Fr => {
+                    format!("règle « {} » : {}", target.name, criteria)
+                }
+                crate::i18n::Lang::En => {
+                    format!("rule \"{}\" : {}", target.name, criteria)
+                }
+            },
             preuves,
             false,
         );
@@ -173,9 +214,12 @@ pub(super) fn plan_choice(
 
     // 5) Aucune IA : un cas ambigu suit directement l'heuristique puis le repli.
     // Premier segment historique : type réel.
-    let first = format!("type réel {type_label}");
+    let first = match lang {
+        crate::i18n::Lang::Fr => format!("type réel {type_label}"),
+        crate::i18n::Lang::En => format!("real type {type_label}"),
+    };
     let theme_reasons = if theme.reasons.is_empty() {
-        "aucun mot-clé reconnu".to_string()
+        tr("aucun mot-clé reconnu", "no keyword recognized").to_string()
     } else {
         theme.reasons.join(", ")
     };
@@ -187,50 +231,93 @@ pub(super) fn plan_choice(
         let mut preuves = vec![first];
         let mut ext_part = if matched_by_ext {
             if ext.is_empty() {
-                format!(
-                    "sans extension, dossier « {} » accepte ce type",
-                    target.name
-                )
+                match lang {
+                    crate::i18n::Lang::Fr => format!(
+                        "sans extension, dossier « {} » accepte ce type",
+                        target.name
+                    ),
+                    crate::i18n::Lang::En => {
+                        format!("no extension, folder \"{}\" accepts this type", target.name)
+                    }
+                }
             } else {
-                format!(
-                    "extension .{ext} correspondant au dossier « {} »",
-                    target.name
-                )
+                match lang {
+                    crate::i18n::Lang::Fr => format!(
+                        "extension .{ext} correspondant au dossier « {} »",
+                        target.name
+                    ),
+                    crate::i18n::Lang::En => {
+                        format!("extension .{ext} matching folder \"{}\"", target.name)
+                    }
+                }
             }
         } else {
-            format!(
-                "aucune correspondance d'extension fiable, orienté par nature réelle vers « {} »",
-                target.name
-            )
+            match lang {
+                crate::i18n::Lang::Fr => format!(
+                    "aucune correspondance d'extension fiable, orienté par nature réelle vers « {} »",
+                    target.name
+                ),
+                crate::i18n::Lang::En => format!(
+                    "no reliable extension match, routed by real type to \"{}\"",
+                    target.name
+                ),
+            }
         };
         if let Some(mismatch) = &detected.extension_mismatch {
             ext_part.push_str(&format!(" ({mismatch})"));
         }
         preuves.push(ext_part);
 
-        let mut raison_fr = format!("par nature {type_label} → {}", target.name);
+        let mut raison_fr = match lang {
+            crate::i18n::Lang::Fr => format!("par nature {type_label} → {}", target.name),
+            crate::i18n::Lang::En => format!("by type {type_label} → {}", target.name),
+        };
         let mut a_verifier = false;
         if target.subfolders && target.kind == FolderKind::Documents {
             if let Some(folder) = theme.folder {
                 dest.push(folder);
-                preuves.push(format!(
-                    "sous-dossier « {folder} » : {}",
-                    theme.explanation()
-                ));
-                raison_fr = format!("le texte parle de {folder} → {}", target.name);
+                preuves.push(match lang {
+                    crate::i18n::Lang::Fr => format!(
+                        "sous-dossier « {folder} » : {}",
+                        theme.explanation_lang(lang)
+                    ),
+                    crate::i18n::Lang::En => {
+                        format!("subfolder \"{folder}\": {}", theme.explanation_lang(lang))
+                    }
+                });
+                raison_fr = match lang {
+                    crate::i18n::Lang::Fr => {
+                        format!("le texte parle de {folder} → {}", target.name)
+                    }
+                    crate::i18n::Lang::En => {
+                        format!("the text is about {folder} → {}", target.name)
+                    }
+                };
                 a_verifier = theme.ambiguous;
             } else if theme.ambiguous && settings.fallback_mode == FallbackMode::Unsorted {
                 // Aucun thème fiable et repli configuré vers le dossier non trié.
                 let preuves = vec![
                     preuves[0].clone(),
-                    format!("document sans thème fiable ({theme_reasons})"),
+                    match lang {
+                        crate::i18n::Lang::Fr => {
+                            format!("document sans thème fiable ({theme_reasons})")
+                        }
+                        crate::i18n::Lang::En => {
+                            format!("document with no reliable theme ({theme_reasons})")
+                        }
+                    },
                 ];
                 return fallback_choice(settings, &type_label, preuves);
             } else {
                 dest.push("Divers");
-                preuves.push(format!(
-                    "thème non identifié ({theme_reasons}) → sous-dossier « Divers »"
-                ));
+                preuves.push(match lang {
+                    crate::i18n::Lang::Fr => {
+                        format!("thème non identifié ({theme_reasons}) → sous-dossier « Divers »")
+                    }
+                    crate::i18n::Lang::En => {
+                        format!("unidentified theme ({theme_reasons}) → subfolder \"Misc\"")
+                    }
+                });
                 a_verifier = true;
             }
         }
@@ -238,10 +325,23 @@ pub(super) fn plan_choice(
     }
 
     // 7) Repli : dossier « Divers » ou dossier non trié, selon la configuration.
-    let second = match kind {
-        FileKind::Document => format!("document sans thème fiable ({theme_reasons})"),
-        FileKind::Other => "aucune règle ni correspondance pour ce contenu".to_string(),
-        _ => "aucun dossier cible activé n'accepte ce type de contenu".to_string(),
+    let second = match (kind, lang) {
+        (FileKind::Document, crate::i18n::Lang::Fr) => {
+            format!("document sans thème fiable ({theme_reasons})")
+        }
+        (FileKind::Document, crate::i18n::Lang::En) => {
+            format!("document with no reliable theme ({theme_reasons})")
+        }
+        (FileKind::Other, crate::i18n::Lang::Fr) => {
+            "aucune règle ni correspondance pour ce contenu".to_string()
+        }
+        (FileKind::Other, crate::i18n::Lang::En) => "no rule or match for this content".to_string(),
+        (_, crate::i18n::Lang::Fr) => {
+            "aucun dossier cible activé n'accepte ce type de contenu".to_string()
+        }
+        (_, crate::i18n::Lang::En) => {
+            "no enabled target folder accepts this content type".to_string()
+        }
     };
     fallback_choice(settings, &type_label, vec![first, second])
 }
@@ -251,23 +351,43 @@ pub(super) fn fallback_choice(
     type_label: &str,
     mut preuves: Vec<String>,
 ) -> PlanChoice {
+    let lang = settings.lang;
     if settings.fallback_mode == FallbackMode::Divers {
         if let Some(divers) = settings.divers_target() {
-            preuves.push(format!("→ repli dans « {} »", divers.name));
+            preuves.push(match lang {
+                crate::i18n::Lang::Fr => format!("→ repli dans « {} »", divers.name),
+                crate::i18n::Lang::En => format!("→ fallback into \"{}\"", divers.name),
+            });
             return build_choice(
                 divers.path.clone(),
                 Method::Analysis,
-                format!("par nature {type_label} → {}", divers.name),
+                match lang {
+                    crate::i18n::Lang::Fr => {
+                        format!("par nature {type_label} → {}", divers.name)
+                    }
+                    crate::i18n::Lang::En => {
+                        format!("by type {type_label} → {}", divers.name)
+                    }
+                },
                 preuves,
                 true,
             );
         }
     }
-    preuves.push("→ repli dans le dossier non trié".to_string());
+    preuves.push(
+        lang.tr(
+            "→ repli dans le dossier non trié",
+            "→ fallback into the unsorted folder",
+        )
+        .to_string(),
+    );
     build_choice(
         settings.unsorted_folder.clone(),
         Method::Analysis,
-        format!("par nature {type_label} → dossier non trié"),
+        match lang {
+            crate::i18n::Lang::Fr => format!("par nature {type_label} → dossier non trié"),
+            crate::i18n::Lang::En => format!("by type {type_label} → unsorted folder"),
+        },
         preuves,
         true,
     )

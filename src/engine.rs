@@ -26,9 +26,14 @@ pub enum JobMode {
 
 impl JobMode {
     pub fn label_fr(self) -> &'static str {
-        match self {
-            JobMode::Simulate => "simulation",
-            JobMode::Sort => "tri réel",
+        self.label(crate::i18n::Lang::Fr)
+    }
+
+    pub fn label(self, lang: crate::i18n::Lang) -> &'static str {
+        match (self, lang) {
+            (JobMode::Simulate, _) => "simulation",
+            (JobMode::Sort, crate::i18n::Lang::Fr) => "tri réel",
+            (JobMode::Sort, crate::i18n::Lang::En) => "real sort",
         }
     }
 }
@@ -416,8 +421,19 @@ fn perceptual_hash(path: &Path) -> Option<String> {
     Some(format!("{value:016x}"))
 }
 
-/// Ajoute une ligne au journal texte des décisions (`decisions.log`).
+/// Ajoute une ligne au journal texte des décisions (`decisions.log`,
+/// en français : format historique stable).
 pub fn append_log(log_path: &Path, entry: &HistoryEntry, action: &str) -> std::io::Result<()> {
+    append_log_lang(log_path, entry, action, crate::i18n::Lang::Fr)
+}
+
+/// Comme [`append_log`], avec libellés et unités dans la langue demandée.
+pub fn append_log_lang(
+    log_path: &Path,
+    entry: &HistoryEntry,
+    action: &str,
+    lang: crate::i18n::Lang,
+) -> std::io::Result<()> {
     if let Some(parent) = log_path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -426,19 +442,26 @@ pub fn append_log(log_path: &Path, entry: &HistoryEntry, action: &str) -> std::i
         .append(true)
         .open(api_path(log_path))?;
     let kind = FileKind::from_db(&entry.real_kind);
+    let (method_label, type_label, size_label) = match lang {
+        crate::i18n::Lang::Fr => ("méthode", "type", "taille"),
+        crate::i18n::Lang::En => ("method", "type", "size"),
+    };
     writeln!(
         f,
-        "[{}] #{} | {} | {} | {} -> {} | méthode={} | type={} ({}) | taille={} | {}",
+        "[{}] #{} | {} | {} | {} -> {} | {}={} | {}={} ({}) | {}={} | {}",
         entry.timestamp,
         entry.id,
         action,
         entry.file_name,
         entry.source_path,
         entry.dest_path,
-        entry.method.label_fr(),
-        kind.label_fr(),
+        method_label,
+        entry.method.label(lang),
+        type_label,
+        kind.label(lang),
         entry.real_kind,
-        format_bytes_fr(entry.file_size as f64),
+        size_label,
+        crate::i18n::format_bytes_lang(lang, entry.file_size as f64),
         entry.explanation
     )
 }
@@ -446,7 +469,12 @@ pub fn append_log(log_path: &Path, entry: &HistoryEntry, action: &str) -> std::i
 fn record(ctx: &EngineCtx<'_>, new_entry: NewEntry) -> HistoryEntry {
     match ctx.history.insert(&new_entry) {
         Ok(entry) => {
-            let _ = append_log(ctx.log_path, &entry, entry.status.label_fr());
+            let _ = append_log_lang(
+                ctx.log_path,
+                &entry,
+                entry.status.label(ctx.settings.lang),
+                ctx.settings.lang,
+            );
             entry
         }
         Err(err) => {
@@ -467,7 +495,12 @@ fn record(ctx: &EngineCtx<'_>, new_entry: NewEntry) -> HistoryEntry {
                 content_hash: new_entry.content_hash,
                 undone: false,
             };
-            let _ = append_log(ctx.log_path, &entry, entry.status.label_fr());
+            let _ = append_log_lang(
+                ctx.log_path,
+                &entry,
+                entry.status.label(ctx.settings.lang),
+                ctx.settings.lang,
+            );
             entry
         }
     }
@@ -489,14 +522,27 @@ pub fn run_job(
         ..JobSummary::default()
     };
     let watched = &ctx.settings.watched_folder;
+    let lang = ctx.settings.lang;
     if !dir_exists(watched) {
-        let msg = format!("dossier surveillé introuvable : {}", watched.display());
+        let msg = match lang {
+            crate::i18n::Lang::Fr => {
+                format!("dossier surveillé introuvable : {}", watched.display())
+            }
+            crate::i18n::Lang::En => format!("watched folder not found: {}", watched.display()),
+        };
         summary.fatal = Some(msg.clone());
         emit(JobEvent::JobFinished(summary.clone()));
         return summary;
     }
     if fs::read_dir(api_path(watched)).is_err() {
-        let msg = format!("accès refusé au dossier surveillé : {}", watched.display());
+        let msg = match lang {
+            crate::i18n::Lang::Fr => {
+                format!("accès refusé au dossier surveillé : {}", watched.display())
+            }
+            crate::i18n::Lang::En => {
+                format!("access denied to watched folder: {}", watched.display())
+            }
+        };
         summary.fatal = Some(msg.clone());
         emit(JobEvent::JobFinished(summary.clone()));
         return summary;
@@ -572,10 +618,17 @@ pub fn execute_plan(
     stop: &plan::StopToken,
     emit: &mut dyn FnMut(JobEvent),
 ) -> plan::ExecutionReport {
+    let lang = ctx.settings.lang;
+    let tr = |fr: &'static str, en: &'static str| lang.tr(fr, en);
     let mut report = plan::ExecutionReport::default();
     if !same_path(&plan.watched_folder, &ctx.settings.watched_folder) {
-        report.fatal =
-            Some("plan construit pour un autre dossier surveillé — ré-analyser".to_string());
+        report.fatal = Some(
+            tr(
+                "plan construit pour un autre dossier surveillé — ré-analyser",
+                "plan built for a different watched folder: re-analyze",
+            )
+            .to_string(),
+        );
         return report;
     }
     let is_selected = |source: &Path| selected.iter().any(|s| same_path(s, source));
@@ -616,14 +669,25 @@ pub fn execute_plan(
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 report.ignored.push(plan::UnprocessedFile {
                     source: mv.source.clone(),
-                    reason: "fichier disparu depuis l'analyse — ignoré".to_string(),
+                    reason: tr(
+                        "fichier disparu depuis l'analyse — ignoré",
+                        "file disappeared since the analysis: skipped",
+                    )
+                    .to_string(),
                 });
                 continue;
             }
             Err(e) => {
                 report.errors.push(plan::UnprocessedFile {
                     source: mv.source.clone(),
-                    reason: format!("accès au fichier impossible : {e} — fichier laissé en place"),
+                    reason: match lang {
+                        crate::i18n::Lang::Fr => {
+                            format!("accès au fichier impossible : {e} — fichier laissé en place")
+                        }
+                        crate::i18n::Lang::En => {
+                            format!("could not access file: {e}: file left in place")
+                        }
+                    },
                 });
                 continue;
             }
@@ -640,7 +704,11 @@ pub fn execute_plan(
         if fingerprint_of(&meta) != mv.fingerprint {
             report.ignored.push(plan::UnprocessedFile {
                 source: mv.source.clone(),
-                reason: "fichier modifié depuis l'analyse (taille ou date de modification) — ignoré, relancez l'analyse".to_string(),
+                reason: tr(
+                    "fichier modifié depuis l'analyse (taille ou date de modification) — ignoré, relancez l'analyse",
+                    "file changed since the analysis (size or mtime): skipped, re-analyze",
+                )
+                .to_string(),
             });
             continue;
         }
@@ -650,16 +718,22 @@ pub fn execute_plan(
                 Some(_) => {
                     report.ignored.push(plan::UnprocessedFile {
                         source: mv.source.clone(),
-                        reason: "contenu du fichier modifié depuis l'analyse — ignoré, relancez l'analyse".to_string(),
+                        reason: tr(
+                            "contenu du fichier modifié depuis l'analyse — ignoré, relancez l'analyse",
+                            "file content changed since the analysis: skipped, re-analyze",
+                        )
+                        .to_string(),
                     });
                     continue;
                 }
                 None => {
                     report.errors.push(plan::UnprocessedFile {
                         source: mv.source.clone(),
-                        reason:
-                            "lecture du contenu impossible pour vérifier l'empreinte — fichier laissé en place"
-                                .to_string(),
+                        reason: tr(
+                            "lecture du contenu impossible pour vérifier l'empreinte — fichier laissé en place",
+                            "could not read content to verify fingerprint: file left in place",
+                        )
+                        .to_string(),
                     });
                     continue;
                 }
@@ -672,16 +746,22 @@ pub fn execute_plan(
             LockState::InProgress => {
                 report.ignored.push(plan::UnprocessedFile {
                     source: mv.source.clone(),
-                    reason: "fichier en cours de téléchargement (extension temporaire) — ignoré, nouvel essai plus tard".to_string(),
+                    reason: tr(
+                        "fichier en cours de téléchargement (extension temporaire) — ignoré, nouvel essai plus tard",
+                        "file still downloading (temporary extension): skipped, retry later",
+                    )
+                    .to_string(),
                 });
                 continue;
             }
             LockState::Locked => {
                 report.ignored.push(plan::UnprocessedFile {
                     source: mv.source.clone(),
-                    reason:
-                        "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard"
-                            .to_string(),
+                    reason: tr(
+                        "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard",
+                        "file locked by another program: skipped, retry later",
+                    )
+                    .to_string(),
                 });
                 continue;
             }
@@ -691,10 +771,16 @@ pub fn execute_plan(
         if path_exists(&mv.destination) {
             report.ignored.push(plan::UnprocessedFile {
                 source: mv.source.clone(),
-                reason: format!(
-                    "conflit de nom apparu depuis l'analyse : {} existe désormais — aucun écrasement, aucun renommage automatique",
-                    mv.destination.display()
-                ),
+                reason: match lang {
+                    crate::i18n::Lang::Fr => format!(
+                        "conflit de nom apparu depuis l'analyse : {} existe désormais — aucun écrasement, aucun renommage automatique",
+                        mv.destination.display()
+                    ),
+                    crate::i18n::Lang::En => format!(
+                        "name conflict since the analysis: {} now exists; no overwriting, no automatic rename",
+                        mv.destination.display()
+                    ),
+                },
             });
             continue;
         }
@@ -713,19 +799,27 @@ pub fn execute_plan(
         let Some(check_hash) = check_hash else {
             report.errors.push(plan::UnprocessedFile {
                 source: mv.source.clone(),
-                reason:
-                    "lecture du contenu impossible pour vérifier les doublons — fichier laissé en place"
-                        .to_string(),
+                reason: tr(
+                    "lecture du contenu impossible pour vérifier les doublons — fichier laissé en place",
+                    "could not read content to check duplicates: file left in place",
+                )
+                .to_string(),
             });
             continue;
         };
         if let Some(existing) = duplicate_in_destination(&dest_dir, &check_hash, meta.len()) {
             report.ignored.push(plan::UnprocessedFile {
                 source: mv.source.clone(),
-                reason: format!(
-                    "doublon apparu dans la destination depuis l'analyse : {} — aucun déplacement, aucun fichier supprimé",
-                    existing.display()
-                ),
+                reason: match lang {
+                    crate::i18n::Lang::Fr => format!(
+                        "doublon apparu dans la destination depuis l'analyse : {} — aucun déplacement, aucun fichier supprimé",
+                        existing.display()
+                    ),
+                    crate::i18n::Lang::En => format!(
+                        "duplicate appeared in the destination since the analysis: {}: nothing moved, nothing deleted",
+                        existing.display()
+                    ),
+                },
             });
             continue;
         }
@@ -735,20 +829,32 @@ pub fn execute_plan(
             if !ctx.settings.create_missing_targets {
                 report.errors.push(plan::UnprocessedFile {
                     source: mv.source.clone(),
-                    reason: format!(
-                        "dossier cible absent : {} — création automatique désactivée, fichier laissé en place",
-                        dest_dir.display()
-                    ),
+                    reason: match lang {
+                        crate::i18n::Lang::Fr => format!(
+                            "dossier cible absent : {} — création automatique désactivée, fichier laissé en place",
+                            dest_dir.display()
+                        ),
+                        crate::i18n::Lang::En => format!(
+                            "target folder missing: {}: automatic creation off, file left in place",
+                            dest_dir.display()
+                        ),
+                    },
                 });
                 continue;
             }
             if let Err(e) = fs::create_dir_all(api_path(&dest_dir)) {
                 report.errors.push(plan::UnprocessedFile {
                     source: mv.source.clone(),
-                    reason: format!(
-                        "création du dossier cible impossible : {} ({e}) — fichier laissé en place",
-                        dest_dir.display()
-                    ),
+                    reason: match lang {
+                        crate::i18n::Lang::Fr => format!(
+                            "création du dossier cible impossible : {} ({e}) — fichier laissé en place",
+                            dest_dir.display()
+                        ),
+                        crate::i18n::Lang::En => format!(
+                            "could not create target folder: {} ({e}): file left in place",
+                            dest_dir.display()
+                        ),
+                    },
                 });
                 continue;
             }
@@ -758,21 +864,43 @@ pub fn execute_plan(
         // avec raison en français, sans `Decision`.
         if let Err(e) = move_file(&mv.source, &mv.destination) {
             let reason = if e.kind() == std::io::ErrorKind::NotFound {
-                "fichier disparu au moment du déplacement — fichier laissé en place".to_string()
+                tr(
+                    "fichier disparu au moment du déplacement — fichier laissé en place",
+                    "file disappeared while moving: file left in place",
+                )
+                .to_string()
             } else if is_lock_error(&e) {
-                "fichier verrouillé par un autre programme au moment du déplacement — fichier laissé en place, nouvel essai plus tard".to_string()
+                tr(
+                    "fichier verrouillé par un autre programme au moment du déplacement — fichier laissé en place, nouvel essai plus tard",
+                    "file locked by another program while moving: file left in place, retry later",
+                )
+                .to_string()
             } else if is_cross_device_error(&e) {
-                format!(
-                    "déplacement inter-disque impossible sans copie (aucune suppression automatique) : {} → {} · fichier laissé en place",
-                    mv.source.display(),
-                    mv.destination.display()
-                )
+                match lang {
+                    crate::i18n::Lang::Fr => format!(
+                        "déplacement inter-disque impossible sans copie (aucune suppression automatique) : {} → {} · fichier laissé en place",
+                        mv.source.display(),
+                        mv.destination.display()
+                    ),
+                    crate::i18n::Lang::En => format!(
+                        "cross-device move impossible without copying (no automatic deletion): {} → {} · file left in place",
+                        mv.source.display(),
+                        mv.destination.display()
+                    ),
+                }
             } else {
-                format!(
-                    "déplacement impossible : {} → {} ({e}) — fichier source conservé",
-                    mv.source.display(),
-                    mv.destination.display()
-                )
+                match lang {
+                    crate::i18n::Lang::Fr => format!(
+                        "déplacement impossible : {} → {} ({e}) — fichier source conservé",
+                        mv.source.display(),
+                        mv.destination.display()
+                    ),
+                    crate::i18n::Lang::En => format!(
+                        "move failed: {} → {} ({e}): source file kept",
+                        mv.source.display(),
+                        mv.destination.display()
+                    ),
+                }
             };
             report.errors.push(plan::UnprocessedFile {
                 source: mv.source.clone(),
@@ -788,9 +916,14 @@ pub fn execute_plan(
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
         if dest_name != file_name {
-            explanation.push_str(&format!(
-                " · renommé « {dest_name} » pour éviter un écrasement"
-            ));
+            explanation.push_str(&match lang {
+                crate::i18n::Lang::Fr => {
+                    format!(" · renommé « {dest_name} » pour éviter un écrasement")
+                }
+                crate::i18n::Lang::En => {
+                    format!(" · renamed \"{dest_name}\" to avoid overwriting")
+                }
+            });
         }
         let new_entry = NewEntry {
             timestamp: now_local_string(),
@@ -874,13 +1007,21 @@ fn record_executed_move(
 ) -> (HistoryEntry, Option<String>) {
     match ctx.history.insert(&new_entry) {
         Ok(entry) => {
-            let warning = append_log(ctx.log_path, &entry, entry.status.label_fr())
-                .err()
-                .map(|e| {
-                    format!(
-                        "déplacé mais non journalisé : journal des décisions non mis à jour : {e}"
-                    )
-                });
+            let warning = append_log_lang(
+                ctx.log_path,
+                &entry,
+                entry.status.label(ctx.settings.lang),
+                ctx.settings.lang,
+            )
+            .err()
+            .map(|e| match ctx.settings.lang {
+                crate::i18n::Lang::Fr => format!(
+                    "déplacé mais non journalisé : journal des décisions non mis à jour : {e}"
+                ),
+                crate::i18n::Lang::En => {
+                    format!("moved but not logged: decisions log not updated: {e}")
+                }
+            });
             (entry, warning)
         }
         Err(err) => {
@@ -901,12 +1042,26 @@ fn record_executed_move(
                 content_hash: new_entry.content_hash,
                 undone: false,
             };
-            let log_err = append_log(ctx.log_path, &entry, entry.status.label_fr()).err();
-            let warning = match log_err {
-                Some(e) => format!(
+            let log_err = append_log_lang(
+                ctx.log_path,
+                &entry,
+                entry.status.label(ctx.settings.lang),
+                ctx.settings.lang,
+            )
+            .err();
+            let warning = match (log_err, ctx.settings.lang) {
+                (Some(e), crate::i18n::Lang::Fr) => format!(
                     "déplacé mais non journalisé : historique non mis à jour ({err}) et journal des décisions non écrit : {e}"
                 ),
-                None => format!("déplacé mais non journalisé : historique non mis à jour : {err}"),
+                (Some(e), crate::i18n::Lang::En) => format!(
+                    "moved but not logged: history not updated ({err}) and decisions log not written: {e}"
+                ),
+                (None, crate::i18n::Lang::Fr) => {
+                    format!("déplacé mais non journalisé : historique non mis à jour : {err}")
+                }
+                (None, crate::i18n::Lang::En) => {
+                    format!("moved but not logged: history not updated: {err}")
+                }
             };
             (entry, Some(warning))
         }
@@ -969,6 +1124,8 @@ fn process_file(
     capture: Option<&Arc<Mutex<plan::PlanCapture>>>,
 ) -> FileOutcome {
     let settings = ctx.settings;
+    let lang = settings.lang;
+    let tr = |fr: &'static str, en: &'static str| lang.tr(fr, en);
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -979,12 +1136,20 @@ fn process_file(
         LockState::Ready => {}
         LockState::InProgress => {
             return FileOutcome::Locked {
-                explanation: "fichier en cours de téléchargement (extension temporaire) — ignoré, nouvel essai plus tard".to_string(),
+                explanation: tr(
+                    "fichier en cours de téléchargement (extension temporaire) — ignoré, nouvel essai plus tard",
+                    "file still downloading (temporary extension): skipped, retry later",
+                )
+                .to_string(),
             }
         }
         LockState::Locked => {
             return FileOutcome::Locked {
-                explanation: "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard".to_string(),
+                explanation: tr(
+                    "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard",
+                    "file locked by another program: skipped, retry later",
+                )
+                .to_string(),
             }
         }
     }
@@ -997,7 +1162,10 @@ fn process_file(
                 ctx,
                 path,
                 &file_name,
-                &format!("accès au fichier impossible : {e}"),
+                &match lang {
+                    crate::i18n::Lang::Fr => format!("accès au fichier impossible : {e}"),
+                    crate::i18n::Lang::En => format!("could not access file: {e}"),
+                },
             );
             capture_left(
                 &capture,
@@ -1025,7 +1193,10 @@ fn process_file(
                 ctx,
                 path,
                 &file_name,
-                &format!("analyse des octets impossible : {e}"),
+                &match lang {
+                    crate::i18n::Lang::Fr => format!("analyse des octets impossible : {e}"),
+                    crate::i18n::Lang::En => format!("could not analyze bytes: {e}"),
+                },
             );
             capture_left(
                 &capture,
@@ -1070,10 +1241,16 @@ fn process_file(
 
     // Sécurité : ne jamais « déplacer » un fichier vers son propre dossier (créerait un doublon renommé).
     if same_path(&plan.dest_dir, &source_dir) {
-        let explanation = format!(
-            "configuration invalide : la destination « {} » est identique au dossier source — fichier laissé en place",
-            plan.dest_dir.display()
-        );
+        let explanation = match lang {
+            crate::i18n::Lang::Fr => format!(
+                "configuration invalide : la destination « {} » est identique au dossier source — fichier laissé en place",
+                plan.dest_dir.display()
+            ),
+            crate::i18n::Lang::En => format!(
+                "invalid configuration: destination \"{}\" is the same as the source folder: file left in place",
+                plan.dest_dir.display()
+            ),
+        };
         let entry = record_entry_status(
             ctx,
             path,
@@ -1115,10 +1292,16 @@ fn process_file(
             let would_be =
                 resolve_destination(&plan.dest_dir, &file_name, settings.rename_conflicts)
                     .unwrap_or_else(|| plan.dest_dir.join(&file_name));
-            let explanation = format!(
-                "doublon de {reference} (empreinte SHA-256 identique) — aucun déplacement, aucun fichier supprimé · {}",
-                plan.explanation
-            );
+            let explanation = match lang {
+                crate::i18n::Lang::Fr => format!(
+                    "doublon de {reference} (empreinte SHA-256 identique) — aucun déplacement, aucun fichier supprimé · {}",
+                    plan.explanation
+                ),
+                crate::i18n::Lang::En => format!(
+                    "duplicate of {reference} (identical SHA-256 fingerprint): nothing moved, nothing deleted · {}",
+                    plan.explanation
+                ),
+            };
             let entry = record_entry_status(
                 ctx,
                 path,
@@ -1149,10 +1332,16 @@ fn process_file(
             let would_be =
                 resolve_destination(&plan.dest_dir, &file_name, settings.rename_conflicts)
                     .unwrap_or_else(|| plan.dest_dir.join(&file_name));
-            let explanation = format!(
-                "image visuellement proche de {} (distance perceptive ≤ 6/64) — aucun déplacement, aucun fichier supprimé · {}",
-                reference.dest_path, plan.explanation
-            );
+            let explanation = match lang {
+                crate::i18n::Lang::Fr => format!(
+                    "image visuellement proche de {} (distance perceptive ≤ 6/64) — aucun déplacement, aucun fichier supprimé · {}",
+                    reference.dest_path, plan.explanation
+                ),
+                crate::i18n::Lang::En => format!(
+                    "image visually similar to {} (perceptual distance ≤ 6/64): nothing moved, nothing deleted · {}",
+                    reference.dest_path, plan.explanation
+                ),
+            };
             let entry = record_entry_status(
                 ctx,
                 path,
@@ -1179,11 +1368,18 @@ fn process_file(
 
     // Création automatique des dossiers cibles manquants (jamais en simulation).
     if !dir_exists(&plan.dest_dir) && !settings.create_missing_targets {
-        let explanation = format!(
-            "dossier cible absent : {} — création automatique désactivée, fichier laissé en place · {}",
-            plan.dest_dir.display(),
-            plan.explanation
-        );
+        let explanation = match lang {
+            crate::i18n::Lang::Fr => format!(
+                "dossier cible absent : {} — création automatique désactivée, fichier laissé en place · {}",
+                plan.dest_dir.display(),
+                plan.explanation
+            ),
+            crate::i18n::Lang::En => format!(
+                "target folder missing: {}: automatic creation off, file left in place · {}",
+                plan.dest_dir.display(),
+                plan.explanation
+            ),
+        };
         let entry = record_entry_status(
             ctx,
             path,
@@ -1211,12 +1407,20 @@ fn process_file(
     {
         Some(p) => p,
         None => {
-            let explanation = format!(
-                "conflit de nom : « {} » existe déjà dans {} et le renommage automatique est désactivé — aucun écrasement · {}",
-                file_name,
-                plan.dest_dir.display(),
-                plan.explanation
-            );
+            let explanation = match lang {
+                crate::i18n::Lang::Fr => format!(
+                    "conflit de nom : « {} » existe déjà dans {} et le renommage automatique est désactivé — aucun écrasement · {}",
+                    file_name,
+                    plan.dest_dir.display(),
+                    plan.explanation
+                ),
+                crate::i18n::Lang::En => format!(
+                    "name conflict: \"{}\" already exists in {} and automatic renaming is off: no overwriting · {}",
+                    file_name,
+                    plan.dest_dir.display(),
+                    plan.explanation
+                ),
+            };
             let entry = record_entry_status(
                 ctx,
                 path,
@@ -1247,15 +1451,27 @@ fn process_file(
         .unwrap_or(false);
 
     if mode == JobMode::Simulate {
-        let mut explanation = format!("simulation : {}", plan.explanation);
+        let mut explanation = match lang {
+            crate::i18n::Lang::Fr => format!("simulation : {}", plan.explanation),
+            crate::i18n::Lang::En => format!("simulation: {}", plan.explanation),
+        };
         if renamed {
-            explanation.push_str(&format!(
-                " · serait renommé « {} » pour éviter un conflit",
-                dest_path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            ));
+            explanation.push_str(&match lang {
+                crate::i18n::Lang::Fr => format!(
+                    " · serait renommé « {} » pour éviter un conflit",
+                    dest_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                ),
+                crate::i18n::Lang::En => format!(
+                    " · would be renamed \"{}\" to avoid a conflict",
+                    dest_path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                ),
+            });
         }
         if let Some(h) = &content_hash {
             seen_hashes
@@ -1283,7 +1499,10 @@ fn process_file(
                 &capture,
                 path,
                 plan::LeftCategory::Error,
-                "journal indisponible : décision non journalisée — fichier laissé en place",
+                tr(
+                    "journal indisponible : décision non journalisée — fichier laissé en place",
+                    "history unavailable: decision not logged: file left in place",
+                ),
             );
             return FileOutcome::Decided(entry);
         }
@@ -1309,11 +1528,18 @@ fn process_file(
     // Déplacement réel : créer le dossier cible (et le sous-dossier thématique) si autorisé.
     if !dir_exists(&plan.dest_dir) {
         if let Err(e) = fs::create_dir_all(api_path(&plan.dest_dir)) {
-            let explanation = format!(
-                "création du dossier cible impossible : {} ({e}) — fichier laissé en place · {}",
-                plan.dest_dir.display(),
-                plan.explanation
-            );
+            let explanation = match lang {
+                crate::i18n::Lang::Fr => format!(
+                    "création du dossier cible impossible : {} ({e}) — fichier laissé en place · {}",
+                    plan.dest_dir.display(),
+                    plan.explanation
+                ),
+                crate::i18n::Lang::En => format!(
+                    "could not create target folder: {} ({e}): file left in place · {}",
+                    plan.dest_dir.display(),
+                    plan.explanation
+                ),
+            };
             let entry = record_entry_status(
                 ctx,
                 path,
@@ -1334,11 +1560,18 @@ fn process_file(
 
     // Re-vérifie le conflit juste avant le déplacement (fenêtre de course minimale).
     if path_exists(&dest_path) {
-        let explanation = format!(
-            "conflit de nom au moment du déplacement : {} existe désormais — aucun écrasement · {}",
-            dest_path.display(),
-            plan.explanation
-        );
+        let explanation = match lang {
+            crate::i18n::Lang::Fr => format!(
+                "conflit de nom au moment du déplacement : {} existe désormais — aucun écrasement · {}",
+                dest_path.display(),
+                plan.explanation
+            ),
+            crate::i18n::Lang::En => format!(
+                "name conflict while moving: {} now exists: no overwriting · {}",
+                dest_path.display(),
+                plan.explanation
+            ),
+        };
         let entry = record_entry_status(
             ctx,
             path,
@@ -1362,23 +1595,39 @@ fn process_file(
         }
         if is_lock_error(&e) {
             return FileOutcome::Locked {
-                explanation:
-                    "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard"
-                        .to_string(),
+                explanation: tr(
+                    "fichier verrouillé par un autre programme — ignoré, nouvel essai plus tard",
+                    "file locked by another program: skipped, retry later",
+                )
+                .to_string(),
             };
         }
         let explanation = if is_cross_device_error(&e) {
-            format!(
-                "déplacement inter-disque impossible sans copie (aucune suppression automatique) : {} → {} · fichier laissé en place",
-                path.display(),
-                dest_path.display()
-            )
+            match lang {
+                crate::i18n::Lang::Fr => format!(
+                    "déplacement inter-disque impossible sans copie (aucune suppression automatique) : {} → {} · fichier laissé en place",
+                    path.display(),
+                    dest_path.display()
+                ),
+                crate::i18n::Lang::En => format!(
+                    "cross-device move impossible without copying (no automatic deletion): {} → {} · file left in place",
+                    path.display(),
+                    dest_path.display()
+                ),
+            }
         } else {
-            format!(
-                "déplacement impossible : {} → {} ({e}) — fichier source conservé",
-                path.display(),
-                dest_path.display()
-            )
+            match lang {
+                crate::i18n::Lang::Fr => format!(
+                    "déplacement impossible : {} → {} ({e}) — fichier source conservé",
+                    path.display(),
+                    dest_path.display()
+                ),
+                crate::i18n::Lang::En => format!(
+                    "move failed: {} → {} ({e}): source file kept",
+                    path.display(),
+                    dest_path.display()
+                ),
+            }
         };
         let entry = record_entry_status(
             ctx,
@@ -1399,13 +1648,22 @@ fn process_file(
 
     let mut explanation = plan.explanation;
     if renamed {
-        explanation.push_str(&format!(
-            " · renommé « {} » pour éviter un écrasement",
-            dest_path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default()
-        ));
+        explanation.push_str(&match lang {
+            crate::i18n::Lang::Fr => format!(
+                " · renommé « {} » pour éviter un écrasement",
+                dest_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            ),
+            crate::i18n::Lang::En => format!(
+                " · renamed \"{}\" to avoid overwriting",
+                dest_path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            ),
+        });
     }
     if let Some(h) = &content_hash {
         seen_hashes

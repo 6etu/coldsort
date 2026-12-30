@@ -80,23 +80,30 @@ impl ColdSortApp {
         let mut analyze = false;
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui::label(ui, "plan de tri", 26.0, ui::TEXT);
+                ui::label(ui, self.tr("plan de tri", "sorting plan"), 26.0, ui::TEXT);
                 ui.add_space(1.0);
-                let sub = format!(
-                    "préparé le {} · dossier surveillé : {} · rien n'est déplacé sans votre validation",
-                    plan.created_at,
-                    plan.watched_folder.display()
-                );
+                let sub = match self.lang() {
+                    crate::i18n::Lang::Fr => format!(
+                        "préparé le {} · dossier surveillé : {} · rien n'est déplacé sans votre validation",
+                        plan.created_at,
+                        plan.watched_folder.display()
+                    ),
+                    crate::i18n::Lang::En => format!(
+                        "prepared on {} · watched folder: {} · nothing is moved without your approval",
+                        plan.created_at,
+                        plan.watched_folder.display()
+                    ),
+                };
                 ui::label(ui, truncate_chars(&sub, 130), 11.5, ui::MUTED);
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui::button_small(ui, "fermer", BtnKind::Ghost).clicked() {
+                if ui::button_small(ui, self.tr("fermer", "close"), BtnKind::Ghost).clicked() {
                     close = true;
                 }
                 ui.add_space(6.0);
                 if ui
                     .add_enabled_ui(!busy, |ui| {
-                        ui::button_small(ui, "ne rien cocher", BtnKind::Ghost)
+                        ui::button_small(ui, self.tr("ne rien cocher", "select none"), BtnKind::Ghost)
                     })
                     .inner
                     .clicked()
@@ -106,7 +113,7 @@ impl ColdSortApp {
                 ui.add_space(6.0);
                 if ui
                     .add_enabled_ui(!busy && !stale, |ui| {
-                        ui::button_small(ui, "tout cocher", BtnKind::Ghost)
+                        ui::button_small(ui, self.tr("tout cocher", "select all"), BtnKind::Ghost)
                     })
                     .inner
                     .clicked()
@@ -118,29 +125,60 @@ impl ColdSortApp {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui::label(ui, &format!("{} à déplacer", counts.moves), 13.0, ui::TEXT);
+            ui::label(
+                ui,
+                &match self.lang() {
+                    crate::i18n::Lang::Fr => format!("{} à déplacer", counts.moves),
+                    crate::i18n::Lang::En => format!("{} to move", counts.moves),
+                },
+                13.0,
+                ui::TEXT,
+            );
             ui::label(ui, "·", 13.0, ui::MUTED_2);
             ui::label(
                 ui,
-                &format!(
-                    "{} doublon{}",
-                    counts.duplicates,
-                    accord_s(counts.duplicates)
-                ),
+                &match self.lang() {
+                    crate::i18n::Lang::Fr => {
+                        format!(
+                            "{} doublon{}",
+                            counts.duplicates,
+                            accord_s(counts.duplicates)
+                        )
+                    }
+                    crate::i18n::Lang::En => {
+                        format!(
+                            "{} duplicate{}",
+                            counts.duplicates,
+                            accord_s(counts.duplicates)
+                        )
+                    }
+                },
                 12.0,
                 ui::TEXT_SOFT,
             );
             ui::label(ui, "·", 13.0, ui::MUTED_2);
             ui::label(
                 ui,
-                &format!("{} ignoré{}", counts.skipped, accord_s(counts.skipped)),
+                &match self.lang() {
+                    crate::i18n::Lang::Fr => {
+                        format!("{} ignoré{}", counts.skipped, accord_s(counts.skipped))
+                    }
+                    crate::i18n::Lang::En => format!("{} ignored", counts.skipped),
+                },
                 12.0,
                 ui::TEXT_SOFT,
             );
             ui::label(ui, "·", 13.0, ui::MUTED_2);
             ui::label(
                 ui,
-                &format!("{} erreur{}", counts.errors, accord_s(counts.errors)),
+                &match self.lang() {
+                    crate::i18n::Lang::Fr => {
+                        format!("{} erreur{}", counts.errors, accord_s(counts.errors))
+                    }
+                    crate::i18n::Lang::En => {
+                        format!("{} error{}", counts.errors, accord_s(counts.errors))
+                    }
+                },
                 12.0,
                 ui::TEXT_SOFT,
             );
@@ -149,7 +187,10 @@ impl ColdSortApp {
                 ui::dot(ui, ui::SIGNAL, 7.0);
                 ui::label(
                     ui,
-                    &format!("{} à vérifier", counts.a_verifier),
+                    &match self.lang() {
+                        crate::i18n::Lang::Fr => format!("{} à vérifier", counts.a_verifier),
+                        crate::i18n::Lang::En => format!("{} to review", counts.a_verifier),
+                    },
                     12.0,
                     ui::TEXT_SOFT,
                 );
@@ -159,7 +200,10 @@ impl ColdSortApp {
             ui.add_space(2.0);
             ui::label(
                 ui,
-                "les lignes « à vérifier » et les replis (Divers / non trié) sont décochés par prudence : relisez-les avant de les cocher",
+                self.tr(
+                    "les lignes « à vérifier » et les replis (Divers / non trié) sont décochés par prudence : relisez-les avant de les cocher",
+                    "\"to review\" rows and fallbacks (Misc / unsorted) are unchecked out of caution: review them before checking",
+                ),
                 10.5,
                 ui::MUTED,
             );
@@ -170,14 +214,21 @@ impl ColdSortApp {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui::label(
                     ui,
-                    "[attention] les règles ont changé — ré-analyser",
+                    self.tr(
+                        "[attention] les règles ont changé — ré-analyser",
+                        "[attention] rules changed: re-analyze",
+                    ),
                     11.5,
                     ui::TEXT,
                 );
                 ui.add_space(6.0);
                 if ui
                     .add_enabled_ui(!busy, |ui| {
-                        ui::button_small(ui, "relancer l'analyse", BtnKind::Secondary)
+                        ui::button_small(
+                            ui,
+                            self.tr("relancer l'analyse", "run analysis again"),
+                            BtnKind::Secondary,
+                        )
                     })
                     .inner
                     .clicked()
@@ -230,12 +281,15 @@ impl ColdSortApp {
         }
         groups.sort_by(|a, b| a.0.cmp(&b.0));
 
-        ui::section_title(ui, "à déplacer");
+        ui::section_title(ui, self.tr("à déplacer", "to move"));
         ui.add_space(4.0);
         if groups.is_empty() {
             ui::label(
                 ui,
-                "aucun fichier à déplacer dans ce plan",
+                self.tr(
+                    "aucun fichier à déplacer dans ce plan",
+                    "no file to move in this plan",
+                ),
                 12.0,
                 ui::TEXT_SOFT,
             );
@@ -268,13 +322,18 @@ impl ColdSortApp {
                 );
                 ui::label(
                     ui,
-                    &format!(
-                        "· {} fichier{} · {} coché{}",
-                        total,
-                        accord_s(total),
-                        sel,
-                        accord_s(sel)
-                    ),
+                    &match self.lang() {
+                        crate::i18n::Lang::Fr => format!(
+                            "· {} fichier{} · {} coché{}",
+                            total,
+                            accord_s(total),
+                            sel,
+                            accord_s(sel)
+                        ),
+                        crate::i18n::Lang::En => {
+                            format!("· {} file{} · {} selected", total, accord_s(total), sel)
+                        }
+                    },
                     10.5,
                     ui::MUTED,
                 );
@@ -325,11 +384,16 @@ impl ColdSortApp {
                                 mv.source.display(),
                                 mv.destination.display()
                             ));
-                            ui::label(ui, format_bytes_fr(mv.size_bytes as f64), 10.0, ui::MUTED);
-                            method_chip(ui, mv.method);
+                            ui::label(ui, self.fmt_bytes(mv.size_bytes as f64), 10.0, ui::MUTED);
+                            method_chip(ui, mv.method, self.lang());
                             if !prudent {
                                 ui::dot(ui, ui::SIGNAL, 6.0);
-                                ui::label(ui, "à vérifier", 10.0, ui::TEXT_SOFT);
+                                ui::label(
+                                    ui,
+                                    self.tr("à vérifier", "to review"),
+                                    10.0,
+                                    ui::TEXT_SOFT,
+                                );
                             }
                         });
                         ui.add(
@@ -337,9 +401,9 @@ impl ColdSortApp {
                         );
                         if !mv.preuves.is_empty() {
                             let detail_label = if expanded {
-                                "▾ replier"
+                                self.tr("▾ replier", "▾ collapse")
                             } else {
-                                "▸ preuves"
+                                self.tr("▸ preuves", "▸ evidence")
                             };
                             let resp = ui.add(
                                 egui::Label::new(ui::mono(detail_label, 9.5, ui::MUTED))
@@ -411,11 +475,22 @@ impl ColdSortApp {
         };
         left_section(
             ui,
-            "doublons — laissés en place, jamais déplacés",
+            self.tr(
+                "doublons — laissés en place, jamais déplacés",
+                "duplicates left in place, never moved",
+            ),
             LeftCategory::Duplicate,
         );
-        left_section(ui, "ignorés — laissés en place", LeftCategory::Skipped);
-        left_section(ui, "erreurs — laissés en place", LeftCategory::Error);
+        left_section(
+            ui,
+            self.tr("ignorés — laissés en place", "ignored, left in place"),
+            LeftCategory::Skipped,
+        );
+        left_section(
+            ui,
+            self.tr("erreurs — laissés en place", "errors, left in place"),
+            LeftCategory::Error,
+        );
 
         if let Some(source) = toggle {
             if !self.plan_selected.remove(&source) {
@@ -458,17 +533,23 @@ impl ColdSortApp {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui::label(ui, "exécution du plan en cours", 13.0, ui::TEXT);
+                    ui::label(
+                        ui,
+                        self.tr("exécution du plan en cours", "plan execution in progress"),
+                        13.0,
+                        ui::TEXT,
+                    );
                     let detail = match &job_info {
                         Some((done, total, current)) => {
                             format!("{} / {} · {}", done, total, truncate_chars(current, 60))
                         }
-                        None => "préparation…".to_string(),
+                        None => self.tr("préparation…", "preparing…").to_string(),
                     };
                     ui::label(ui, truncate_chars(&detail, 110), 10.5, ui::MUTED);
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui::button(ui, "arrêter", BtnKind::Danger, 32.0).clicked() {
+                    if ui::button(ui, self.tr("arrêter", "stop"), BtnKind::Danger, 32.0).clicked()
+                    {
                         stop_clicked = true;
                     }
                 });
@@ -482,7 +563,10 @@ impl ColdSortApp {
             ui.add_space(4.0);
             ui::label(
                 ui,
-                "l'arrêt prend effet entre deux fichiers · les fichiers restants ne sont ni déplacés ni journalisés",
+                self.tr(
+                    "l'arrêt prend effet entre deux fichiers · les fichiers restants ne sont ni déplacés ni journalisés",
+                    "stop takes effect between files · remaining files are neither moved nor logged",
+                ),
                 10.5,
                 ui::MUTED,
             );
@@ -495,12 +579,20 @@ impl ColdSortApp {
                 ui.radio_value(
                     &mut real,
                     false,
-                    ui::mono("simulation · aucun déplacement", 11.0, ui::TEXT_SOFT),
+                    ui::mono(
+                        self.tr("simulation · aucun déplacement", "simulation · no moves"),
+                        11.0,
+                        ui::TEXT_SOFT,
+                    ),
                 );
                 ui.radio_value(
                     &mut real,
                     true,
-                    ui::mono("réel · ce tri seulement", 11.0, ui::TEXT_SOFT),
+                    ui::mono(
+                        self.tr("réel · ce tri seulement", "real · this sort only"),
+                        11.0,
+                        ui::TEXT_SOFT,
+                    ),
                 );
             });
             if real != before {
@@ -508,18 +600,31 @@ impl ColdSortApp {
             }
             let real = self.plan_run_real.unwrap_or(!durable_sim);
             let consequence = if real {
-                format!(
-                    "conséquence : {} fichier{} coché{} déplacé{} vers les destinations gelées ci-dessus · aucun écrasement · annulable depuis le bloc résultat · le réglage durable « simulation par défaut » n'est pas modifié",
-                    selected_count,
-                    accord_s(selected_count),
-                    accord_s(selected_count),
-                    accord_s(selected_count)
-                )
+                match self.lang() {
+                    crate::i18n::Lang::Fr => format!(
+                        "conséquence : {} fichier{} coché{} déplacé{} vers les destinations gelées ci-dessus · aucun écrasement · annulable depuis le bloc résultat · le réglage durable « simulation par défaut » n'est pas modifié",
+                        selected_count,
+                        accord_s(selected_count),
+                        accord_s(selected_count),
+                        accord_s(selected_count)
+                    ),
+                    crate::i18n::Lang::En => format!(
+                        "result: {} selected file{} moved to the frozen destinations above · no overwriting · undoable from the result block · the durable \"default simulation\" setting is unchanged",
+                        selected_count,
+                        accord_s(selected_count)
+                    ),
+                }
             } else {
-                format!(
-                    "conséquence : l'analyse est rejouée à blanc · aucun fichier n'est déplacé · réglage durable « simulation par défaut » : {}",
-                    if durable_sim { "activé" } else { "désactivé" }
-                )
+                match self.lang() {
+                    crate::i18n::Lang::Fr => format!(
+                        "conséquence : l'analyse est rejouée à blanc · aucun fichier n'est déplacé · réglage durable « simulation par défaut » : {}",
+                        if durable_sim { "activé" } else { "désactivé" }
+                    ),
+                    crate::i18n::Lang::En => format!(
+                        "result: the analysis is replayed in simulation · no file is moved · durable \"default simulation\" setting: {}",
+                        if durable_sim { "on" } else { "off" }
+                    ),
+                }
             };
             ui.add(
                 egui::Label::new(ui::mono(
@@ -533,11 +638,16 @@ impl ColdSortApp {
             ui.horizontal(|ui| {
                 let can_run = !stale && !busy;
                 if real {
-                    let label = format!(
-                        "déplacer {} fichier{}",
-                        selected_count,
-                        accord_s(selected_count)
-                    );
+                    let label = match self.lang() {
+                        crate::i18n::Lang::Fr => format!(
+                            "déplacer {} fichier{}",
+                            selected_count,
+                            accord_s(selected_count)
+                        ),
+                        crate::i18n::Lang::En => {
+                            format!("move {} file{}", selected_count, accord_s(selected_count))
+                        }
+                    };
                     if ui
                         .add_enabled_ui(can_run && selected_count > 0, |ui| {
                             ui::button(ui, &label, BtnKind::Primary, 34.0)
@@ -549,17 +659,28 @@ impl ColdSortApp {
                     }
                     ui.add_space(8.0);
                     let hint = if stale {
-                        "règle modifiée : ré-analyser d'abord"
+                        self.tr(
+                            "règle modifiée : ré-analyser d'abord",
+                            "rules changed: re-analyze first",
+                        )
                     } else if selected_count == 0 {
-                        "aucun fichier coché"
+                        self.tr("aucun fichier coché", "no file selected")
                     } else {
-                        "revue du plan = confirmation · aucune modale en plus"
+                        self.tr(
+                            "revue du plan = confirmation · aucune modale en plus",
+                            "plan review is the confirmation · no extra dialog",
+                        )
                     };
                     ui::label(ui, hint, 10.5, ui::MUTED);
                 } else {
                     if ui
                         .add_enabled_ui(can_run, |ui| {
-                            ui::button(ui, "relancer l'analyse", BtnKind::Primary, 34.0)
+                            ui::button(
+                                ui,
+                                self.tr("relancer l'analyse", "run analysis again"),
+                                BtnKind::Primary,
+                                34.0,
+                            )
                         })
                         .inner
                         .clicked()
@@ -569,7 +690,10 @@ impl ColdSortApp {
                     ui.add_space(8.0);
                     ui::label(
                         ui,
-                        "le plan actuel reste affiché jusqu'à la nouvelle analyse",
+                        self.tr(
+                            "le plan actuel reste affiché jusqu'à la nouvelle analyse",
+                            "the current plan stays visible until the new analysis",
+                        ),
                         10.5,
                         ui::MUTED,
                     );
@@ -581,7 +705,10 @@ impl ColdSortApp {
             if let Some(stop) = &self.exec_plan_stop {
                 stop.store(true, Ordering::Relaxed);
                 self.toast(
-                    "arrêt demandé — les fichiers restants ne seront pas traités",
+                    self.tr(
+                        "arrêt demandé — les fichiers restants ne seront pas traités",
+                        "stop requested: remaining files will not be processed",
+                    ),
                     ToastKind::Info,
                 );
             }

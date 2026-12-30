@@ -6,10 +6,10 @@ use crate::engine::{
     count_pending, run_watcher, summary_message, worker_execute_plan, worker_run_job, worker_undo,
     Fingerprint, FrozenPlan, JobEvent, JobMode, PlannedMove, StopToken,
 };
-use crate::history::{export_csv, export_json, History, HistoryEntry};
+use crate::history::{export_json, History, HistoryEntry};
+use crate::i18n::{format_bytes_lang, format_count_lang, format_int_lang, Lang};
 use crate::model::{
-    format_bytes_fr, format_count_fr, format_int_fr, normalize_text, now_compact_string,
-    tail_components, truncate_chars, Method, Stats, Status,
+    normalize_text, now_compact_string, tail_components, truncate_chars, Method, Stats, Status,
 };
 use crate::ui::{self, BtnKind, CheckState};
 use eframe::egui::{
@@ -47,6 +47,9 @@ pub enum Screen {
 impl Screen {
     /// Alias ASCII et anciens noms acceptés (`--screen`, `--screenshot`).
     pub fn parse(s: &str) -> Option<Self> {
+        if let Some(screen) = Self::parse_en(s) {
+            return Some(screen);
+        }
         match s.trim().to_ascii_lowercase().as_str() {
             "trier" | "dashboard" | "accueil" => Some(Screen::Trier),
             "plan" => Some(Screen::Plan),
@@ -59,12 +62,30 @@ impl Screen {
 
     #[allow(dead_code)]
     fn label(self) -> &'static str {
-        match self {
-            Screen::Trier => "trier",
-            Screen::Plan => "plan",
-            Screen::Regles => "règles",
-            Screen::Journal => "journal",
-            Screen::Reglages => "réglages",
+        self.label_lang(Lang::Fr)
+    }
+
+    fn label_lang(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Screen::Trier, Lang::Fr) => "trier",
+            (Screen::Trier, Lang::En) => "sort",
+            (Screen::Plan, _) => "plan",
+            (Screen::Regles, Lang::Fr) => "règles",
+            (Screen::Regles, Lang::En) => "rules",
+            (Screen::Journal, Lang::Fr) => "journal",
+            (Screen::Journal, Lang::En) => "history",
+            (Screen::Reglages, Lang::Fr) => "réglages",
+            (Screen::Reglages, Lang::En) => "settings",
+        }
+    }
+
+    /// Alias anglais acceptés par `--screen` / `--screenshot`.
+    fn parse_en(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "sort" => Some(Screen::Trier),
+            "rules" => Some(Screen::Regles),
+            "settings" => Some(Screen::Reglages),
+            _ => None,
         }
     }
 
@@ -211,13 +232,16 @@ impl FolderPicker {
         }
     }
 
-    fn navigate(&mut self, path: PathBuf) {
+    fn navigate(&mut self, path: PathBuf, lang: Lang) {
         if path.is_dir() {
             self.current = path;
             self.path_text = self.current.display().to_string();
             self.refresh();
         } else {
-            self.error = Some(format!("dossier introuvable : {}", path.display()));
+            self.error = Some(match lang {
+                Lang::Fr => format!("dossier introuvable : {}", path.display()),
+                Lang::En => format!("folder not found: {}", path.display()),
+            });
         }
     }
 }
@@ -269,18 +293,41 @@ impl TargetEditor {
     }
 
     fn build(&self) -> Result<TargetFolder, String> {
+        self.build_lang(Lang::Fr)
+    }
+
+    fn build_lang(&self, lang: Lang) -> Result<TargetFolder, String> {
         let name = self.name.trim().to_string();
         if name.is_empty() {
-            return Err("le nom du dossier cible est obligatoire".into());
+            return Err(lang
+                .tr(
+                    "le nom du dossier cible est obligatoire",
+                    "target folder name is required",
+                )
+                .into());
         }
         let path_text = self.path_text.trim().trim_matches('"').to_string();
         if path_text.is_empty() {
-            return Err("le chemin du dossier cible est obligatoire".into());
+            return Err(lang
+                .tr(
+                    "le chemin du dossier cible est obligatoire",
+                    "target folder path is required",
+                )
+                .into());
         }
-        let min = parse_mb(&self.min_size_text, "taille minimale")?;
-        let max = parse_mb(&self.max_size_text, "taille maximale")?;
+        let (min_label, max_label) = match lang {
+            Lang::Fr => ("taille minimale", "taille maximale"),
+            Lang::En => ("minimum size", "maximum size"),
+        };
+        let min = parse_mb(&self.min_size_text, min_label, lang)?;
+        let max = parse_mb(&self.max_size_text, max_label, lang)?;
         if max > 0.0 && min > max {
-            return Err("la taille minimale ne peut pas dépasser la taille maximale".into());
+            return Err(lang
+                .tr(
+                    "la taille minimale ne peut pas dépasser la taille maximale",
+                    "minimum size cannot exceed maximum size",
+                )
+                .into());
         }
         Ok(TargetFolder {
             name,
@@ -316,25 +363,26 @@ fn path_here(s: &str) -> bool {
     !s.is_empty() && crate::engine::api_path(Path::new(s)).exists()
 }
 
-fn parse_mb(text: &str, label: &str) -> Result<f64, String> {
+fn parse_mb(text: &str, label: &str, lang: Lang) -> Result<f64, String> {
     let t = text.trim().replace(',', ".");
     if t.is_empty() {
         return Ok(0.0);
     }
     match t.parse::<f64>() {
         Ok(v) if v.is_finite() && v >= 0.0 => Ok(v),
-        _ => Err(format!(
-            "{label} invalide : « {text} » (nombre positif attendu, 0 = illimité)"
-        )),
+        _ => Err(match lang {
+            Lang::Fr => {
+                format!("{label} invalide : « {text} » (nombre positif attendu, 0 = illimité)")
+            }
+            Lang::En => {
+                format!("{label} invalid: \"{text}\" (positive number expected, 0 = unlimited)")
+            }
+        }),
     }
 }
 
 fn fmt_mb(v: f64) -> String {
-    if (v.fract()).abs() < f64::EPSILON {
-        format!("{v:.0}")
-    } else {
-        format!("{v:.1}").replace('.', ",")
-    }
+    crate::i18n::fmt_mb_lang(Lang::Fr, v)
 }
 
 struct ScreenshotRequest {
@@ -355,10 +403,16 @@ enum RuntimeStatus {
 
 impl RuntimeStatus {
     fn label(self) -> &'static str {
-        match self {
-            RuntimeStatus::Active => "actif",
-            RuntimeStatus::Paused => "en pause",
-            RuntimeStatus::Simulation => "simulation",
+        self.label_lang(Lang::Fr)
+    }
+
+    fn label_lang(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (RuntimeStatus::Active, Lang::Fr) => "actif",
+            (RuntimeStatus::Active, Lang::En) => "active",
+            (RuntimeStatus::Paused, Lang::Fr) => "en pause",
+            (RuntimeStatus::Paused, Lang::En) => "paused",
+            (RuntimeStatus::Simulation, _) => "simulation",
         }
     }
 }
@@ -523,6 +577,7 @@ impl ColdSortApp {
             let history = History::open_in_memory()
                 .unwrap_or_else(|_| History::open_in_memory().expect("historique mémoire"));
             if let Err(e) = seed_demo(&history) {
+                // Le mode démo reste en français par conception (captures FR).
                 startup_warning = Some(format!("données de démonstration partielles : {e}"));
             }
             let entries = history.all().unwrap_or_default();
@@ -544,7 +599,10 @@ impl ColdSortApp {
             let history = match History::open(&db_path) {
                 Ok(h) => h,
                 Err(e) => {
-                    startup_warning = Some(format!("historique SQLite indisponible : {e}"));
+                    startup_warning = Some(match settings.lang {
+                        Lang::Fr => format!("historique SQLite indisponible : {e}"),
+                        Lang::En => format!("SQLite history unavailable: {e}"),
+                    });
                     History::open_in_memory()
                         .unwrap_or_else(|_| History::open_in_memory().expect("historique mémoire"))
                 }
@@ -635,7 +693,8 @@ impl ColdSortApp {
             target_delete_confirm: None,
             clear_history_confirm: false,
             tray: if screenshot.is_none() {
-                crate::tray::create_tray(cc.egui_ctx.clone())
+                let lang0 = settings.lang;
+                crate::tray::create_tray_lang(cc.egui_ctx.clone(), lang0)
             } else {
                 None
             },
@@ -669,6 +728,28 @@ impl ColdSortApp {
             app.sync_runtime();
         }
         app
+    }
+
+    /// Langue courante de l'interface (source : `settings.lang`).
+    fn lang(&self) -> Lang {
+        self.settings.lang
+    }
+
+    /// Choisit la chaîne FR/EN selon la langue courante.
+    fn tr(&self, fr: &'static str, en: &'static str) -> &'static str {
+        self.lang().tr(fr, en)
+    }
+
+    fn fmt_bytes(&self, v: f64) -> String {
+        format_bytes_lang(self.lang(), v)
+    }
+
+    fn fmt_count(&self, v: f64) -> String {
+        format_count_lang(self.lang(), v)
+    }
+
+    fn fmt_int(&self, v: u64) -> String {
+        format_int_lang(self.lang(), v)
     }
 
     fn toast(&mut self, text: impl Into<String>, kind: ToastKind) {
@@ -902,7 +983,13 @@ impl ColdSortApp {
             Err(e) => {
                 self.config_dirty = false;
                 self.config_dirty_since = None;
-                self.toast(format!("sauvegarde impossible : {e}"), ToastKind::Error);
+                self.toast(
+                    match self.lang() {
+                        Lang::Fr => format!("sauvegarde impossible : {e}"),
+                        Lang::En => format!("save failed: {e}"),
+                    },
+                    ToastKind::Error,
+                );
             }
         }
     }
@@ -945,7 +1032,7 @@ impl ColdSortApp {
                     mode,
                     total,
                     done: 0,
-                    current: "préparation…".into(),
+                    current: self.tr("préparation…", "preparing…").into(),
                     started: Instant::now(),
                 });
             }
@@ -1000,7 +1087,7 @@ impl ColdSortApp {
                     } else {
                         ToastKind::Success
                     };
-                    self.toast(summary_message(&summary), kind);
+                    self.toast(summary_message(&summary, self.lang()), kind);
                 }
             }
             JobEvent::UndoFinished {
@@ -1110,13 +1197,22 @@ impl ColdSortApp {
     fn start_job(&mut self, mode: JobMode) {
         if self.demo {
             self.toast(
-                "mode démo · aucune opération réelle n'est effectuée",
+                self.tr(
+                    "mode démo · aucune opération réelle n'est effectuée",
+                    "demo mode · no real operation is performed",
+                ),
                 ToastKind::Info,
             );
             return;
         }
         if self.active_job.is_some() {
-            self.toast("une opération est déjà en cours", ToastKind::Info);
+            self.toast(
+                self.tr(
+                    "une opération est déjà en cours",
+                    "an operation is already running",
+                ),
+                ToastKind::Info,
+            );
             return;
         }
         self.undo_feedback = None;
@@ -1132,7 +1228,7 @@ impl ColdSortApp {
             mode,
             total: 0,
             done: 0,
-            current: "préparation…".into(),
+            current: self.tr("préparation…", "preparing…").into(),
             started: Instant::now(),
         });
         let settings = self.settings.clone();
@@ -1158,14 +1254,23 @@ impl ColdSortApp {
                 self.set_screen(Screen::Plan);
             } else {
                 self.toast(
-                    "mode démo · aucune opération réelle n'est effectuée",
+                    self.tr(
+                        "mode démo · aucune opération réelle n'est effectuée",
+                        "demo mode · no real operation is performed",
+                    ),
                     ToastKind::Info,
                 );
             }
             return;
         }
         if self.active_job.is_some() || self.plan_in_progress {
-            self.toast("une opération est déjà en cours", ToastKind::Info);
+            self.toast(
+                self.tr(
+                    "une opération est déjà en cours",
+                    "an operation is already running",
+                ),
+                ToastKind::Info,
+            );
             return;
         }
         if self.frozen_plan.is_some() {
@@ -1237,13 +1342,22 @@ impl ColdSortApp {
     fn start_undo(&mut self, ids: Vec<i64>) {
         if self.demo {
             self.toast(
-                "mode démo · aucune opération réelle n'est effectuée",
+                self.tr(
+                    "mode démo · aucune opération réelle n'est effectuée",
+                    "demo mode · no real operation is performed",
+                ),
                 ToastKind::Info,
             );
             return;
         }
         if self.undo_running {
-            self.toast("une annulation est déjà en cours", ToastKind::Info);
+            self.toast(
+                self.tr(
+                    "une annulation est déjà en cours",
+                    "an undo is already running",
+                ),
+                ToastKind::Info,
+            );
             return;
         }
         if ids.is_empty() {
@@ -1266,13 +1380,22 @@ impl ColdSortApp {
     fn start_plan(&mut self, paths: Vec<PathBuf>) {
         if self.demo {
             self.toast(
-                "mode démo · aucune opération réelle n'est effectuée",
+                self.tr(
+                    "mode démo · aucune opération réelle n'est effectuée",
+                    "demo mode · no real operation is performed",
+                ),
                 ToastKind::Info,
             );
             return;
         }
         if self.active_job.is_some() {
-            self.toast("une opération est déjà en cours", ToastKind::Info);
+            self.toast(
+                self.tr(
+                    "une opération est déjà en cours",
+                    "an operation is already running",
+                ),
+                ToastKind::Info,
+            );
             return;
         }
         if paths.is_empty() {
@@ -1280,14 +1403,20 @@ impl ColdSortApp {
         }
         if self.plan_is_stale() {
             self.toast(
-                "les règles ont changé — ré-analyser avant d'exécuter",
+                self.tr(
+                    "les règles ont changé — ré-analyser avant d'exécuter",
+                    "rules changed: re-analyze before executing",
+                ),
                 ToastKind::Warn,
             );
             return;
         }
         let Some(plan) = self.frozen_plan.clone() else {
             self.toast(
-                "plan de tri indisponible — relancez l'analyse avant d'exécuter",
+                self.tr(
+                    "plan de tri indisponible — relancez l'analyse avant d'exécuter",
+                    "sorting plan unavailable: run the analysis again before executing",
+                ),
                 ToastKind::Warn,
             );
             return;
@@ -1304,7 +1433,7 @@ impl ColdSortApp {
             mode: JobMode::Sort,
             total,
             done: 0,
-            current: "préparation…".into(),
+            current: self.tr("préparation…", "preparing…").into(),
             started: Instant::now(),
         });
         let settings = self.settings.clone();
@@ -1327,12 +1456,10 @@ impl ColdSortApp {
         let target = match index {
             Some(i) => self.settings.targets.get(i).cloned().unwrap_or_default(),
             None => {
+                let new_name = self.tr("Nouveau dossier", "New folder");
                 let mut t = TargetFolder::new(
-                    "Nouveau dossier",
-                    self.settings
-                        .watched_folder
-                        .join("ColdSort")
-                        .join("Nouveau dossier"),
+                    new_name,
+                    self.settings.watched_folder.join("ColdSort").join(new_name),
                     FolderKind::Any,
                 );
                 t.enabled = true;
@@ -1355,17 +1482,31 @@ impl ColdSortApp {
         let path = self
             .data_dir
             .join(format!("coldsort_historique_{}.csv", now_compact_string()));
-        match export_csv(&filtered, &path) {
+        match crate::history::export_csv_lang(&filtered, &path, self.lang()) {
             Ok(()) => self.toast(
-                format!(
-                    "export csv · {} décision{} → {}",
-                    filtered.len(),
-                    widgets::accord_s(filtered.len()),
-                    path.display()
-                ),
+                match self.lang() {
+                    Lang::Fr => format!(
+                        "export csv · {} décision{} → {}",
+                        filtered.len(),
+                        widgets::accord_s(filtered.len()),
+                        path.display()
+                    ),
+                    Lang::En => format!(
+                        "csv export · {} decision{} → {}",
+                        filtered.len(),
+                        widgets::accord_s(filtered.len()),
+                        path.display()
+                    ),
+                },
                 ToastKind::Success,
             ),
-            Err(e) => self.toast(format!("export csv impossible : {e}"), ToastKind::Error),
+            Err(e) => self.toast(
+                match self.lang() {
+                    Lang::Fr => format!("export csv impossible : {e}"),
+                    Lang::En => format!("csv export failed: {e}"),
+                },
+                ToastKind::Error,
+            ),
         }
     }
 
@@ -1384,15 +1525,29 @@ impl ColdSortApp {
             .join(format!("coldsort_historique_{}.json", now_compact_string()));
         match export_json(&filtered, &path) {
             Ok(()) => self.toast(
-                format!(
-                    "export json · {} décision{} → {}",
-                    filtered.len(),
-                    widgets::accord_s(filtered.len()),
-                    path.display()
-                ),
+                match self.lang() {
+                    Lang::Fr => format!(
+                        "export json · {} décision{} → {}",
+                        filtered.len(),
+                        widgets::accord_s(filtered.len()),
+                        path.display()
+                    ),
+                    Lang::En => format!(
+                        "json export · {} decision{} → {}",
+                        filtered.len(),
+                        widgets::accord_s(filtered.len()),
+                        path.display()
+                    ),
+                },
                 ToastKind::Success,
             ),
-            Err(e) => self.toast(format!("export json impossible : {e}"), ToastKind::Error),
+            Err(e) => self.toast(
+                match self.lang() {
+                    Lang::Fr => format!("export json impossible : {e}"),
+                    Lang::En => format!("json export failed: {e}"),
+                },
+                ToastKind::Error,
+            ),
         }
     }
 
@@ -1407,14 +1562,23 @@ impl ColdSortApp {
             PathBuf::from(&entry.source_dir)
         } else {
             self.toast(
-                "fichier introuvable — déplacé ou supprimé hors ColdSort",
+                self.tr(
+                    "fichier introuvable — déplacé ou supprimé hors ColdSort",
+                    "file not found: moved or deleted outside ColdSort",
+                ),
                 ToastKind::Warn,
             );
             return;
         };
         match open_path(&target) {
             Ok(()) => {}
-            Err(e) => self.toast(format!("ouverture impossible : {e}"), ToastKind::Error),
+            Err(e) => self.toast(
+                match self.lang() {
+                    Lang::Fr => format!("ouverture impossible : {e}"),
+                    Lang::En => format!("could not open: {e}"),
+                },
+                ToastKind::Error,
+            ),
         }
     }
 
@@ -1511,6 +1675,13 @@ mod tests {
         // Tolérance casse/espaces, inconnus rejetés.
         assert_eq!(Screen::parse("  Trier "), Some(Screen::Trier));
         assert_eq!(Screen::parse("inconnu"), None);
+        // Alias anglais.
+        assert_eq!(Screen::parse("sort"), Some(Screen::Trier));
+        assert_eq!(Screen::parse("rules"), Some(Screen::Regles));
+        assert_eq!(Screen::parse("settings"), Some(Screen::Reglages));
+        assert_eq!(Screen::parse("history"), Some(Screen::Journal));
+        assert_eq!(Screen::Trier.label_lang(Lang::En), "sort");
+        assert_eq!(Screen::Reglages.label_lang(Lang::En), "settings");
     }
 
     #[test]

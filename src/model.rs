@@ -1,5 +1,6 @@
 //! Types partagés : nature réelle des fichiers, méthodes, statuts et formatage.
 
+use crate::i18n::Lang;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -19,15 +20,24 @@ pub enum FileKind {
 
 impl FileKind {
     pub fn label_fr(self) -> &'static str {
-        match self {
-            FileKind::Document => "document",
-            FileKind::Image => "image",
-            FileKind::Video => "vidéo",
-            FileKind::Audio => "audio",
-            FileKind::Archive => "archive",
-            FileKind::Executable => "programme",
-            FileKind::SourceCode => "code source",
-            FileKind::Other => "autre",
+        self.label(Lang::Fr)
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (FileKind::Document, Lang::Fr) => "document",
+            (FileKind::Document, Lang::En) => "document",
+            (FileKind::Image, _) => "image",
+            (FileKind::Video, Lang::Fr) => "vidéo",
+            (FileKind::Video, Lang::En) => "video",
+            (FileKind::Audio, _) => "audio",
+            (FileKind::Archive, _) => "archive",
+            (FileKind::Executable, Lang::Fr) => "programme",
+            (FileKind::Executable, Lang::En) => "program",
+            (FileKind::SourceCode, Lang::Fr) => "code source",
+            (FileKind::SourceCode, Lang::En) => "source code",
+            (FileKind::Other, Lang::Fr) => "autre",
+            (FileKind::Other, Lang::En) => "other",
         }
     }
 
@@ -83,10 +93,16 @@ impl Serialize for Method {
 
 impl Method {
     pub fn label_fr(self) -> &'static str {
-        match self {
-            Method::Rule => "règle",
-            Method::Analysis => "analyse",
-            Method::Ai => "ia",
+        self.label(Lang::Fr)
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Method::Rule, Lang::Fr) => "règle",
+            (Method::Rule, Lang::En) => "rule",
+            (Method::Analysis, Lang::Fr) => "analyse",
+            (Method::Analysis, Lang::En) => "analysis",
+            (Method::Ai, _) => "ia",
         }
     }
 
@@ -135,13 +151,23 @@ impl Serialize for Status {
 
 impl Status {
     pub fn label_fr(self) -> &'static str {
-        match self {
-            Status::Simulated => "simulé",
-            Status::Moved => "déplacé",
-            Status::Duplicate => "doublon",
-            Status::Ignored => "ignoré",
-            Status::Error => "erreur",
-            Status::Undone => "annulé",
+        self.label(Lang::Fr)
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Status::Simulated, Lang::Fr) => "simulé",
+            (Status::Simulated, Lang::En) => "simulated",
+            (Status::Moved, Lang::Fr) => "déplacé",
+            (Status::Moved, Lang::En) => "moved",
+            (Status::Duplicate, Lang::Fr) => "doublon",
+            (Status::Duplicate, Lang::En) => "duplicate",
+            (Status::Ignored, Lang::Fr) => "ignoré",
+            (Status::Ignored, Lang::En) => "ignored",
+            (Status::Error, Lang::Fr) => "erreur",
+            (Status::Error, Lang::En) => "error",
+            (Status::Undone, Lang::Fr) => "annulé",
+            (Status::Undone, Lang::En) => "undone",
         }
     }
 

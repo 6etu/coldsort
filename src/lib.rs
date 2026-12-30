@@ -12,6 +12,7 @@ pub mod detector;
 pub mod engine;
 pub mod extractor;
 pub mod history;
+pub mod i18n;
 pub mod model;
 mod tray;
 pub mod ui;

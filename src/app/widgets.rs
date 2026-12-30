@@ -1,11 +1,27 @@
 use super::*;
 
-/// Accord français minimal : rien pour 0 et 1, « s » ensuite.
+/// Accord pluriel minimal partagé FR/EN : rien pour 0 et 1, « s » ensuite
+/// (les deux langues forment le pluriel en ajoutant « s » aux mots utilisés).
 pub(super) fn accord_s(n: usize) -> &'static str {
     if n < 2 {
         ""
     } else {
         "s"
+    }
+}
+
+/// Nom pluriel complet selon la langue, pour les formes irrégulières.
+pub(super) fn plural_word(
+    lang: crate::i18n::Lang,
+    n: usize,
+    one: &'static str,
+    many: &'static str,
+) -> &'static str {
+    let _ = lang;
+    if n < 2 {
+        one
+    } else {
+        many
     }
 }
 
@@ -46,13 +62,13 @@ pub(super) fn toggle_option(ui: &mut Ui, value: &mut bool, label: &str, hint: &s
     changed
 }
 
-pub(super) fn method_chip(ui: &mut Ui, method: Method) {
+pub(super) fn method_chip(ui: &mut Ui, method: Method, lang: crate::i18n::Lang) {
     let fg = match method {
         Method::Rule => ui::MUTED,
         Method::Analysis => ui::TEXT_SOFT,
         Method::Ai => ui::TEXT,
     };
-    ui::chip(ui, method.label_fr(), fg);
+    ui::chip(ui, method.label(lang), fg);
 }
 
 pub(super) fn status_color(status: Status) -> Color32 {
@@ -67,17 +83,31 @@ pub(super) fn status_color(status: Status) -> Color32 {
 }
 
 pub(super) fn toast_tag(kind: ToastKind) -> &'static str {
-    match kind {
-        ToastKind::Info => "info",
-        ToastKind::Success => "ok",
-        ToastKind::Warn => "attention",
-        ToastKind::Error => "erreur",
+    toast_tag_lang(kind, crate::i18n::Lang::Fr)
+}
+
+pub(super) fn toast_tag_lang(kind: ToastKind, lang: crate::i18n::Lang) -> &'static str {
+    use crate::i18n::Lang;
+    match (kind, lang) {
+        (ToastKind::Info, _) => "info",
+        (ToastKind::Success, _) => "ok",
+        (ToastKind::Warn, Lang::Fr) => "attention",
+        (ToastKind::Warn, Lang::En) => "warning",
+        (ToastKind::Error, Lang::Fr) => "erreur",
+        (ToastKind::Error, Lang::En) => "error",
     }
 }
 
 pub(super) fn conditions_summary(t: &TargetFolder) -> String {
+    conditions_summary_lang(t, crate::i18n::Lang::Fr)
+}
+
+pub(super) fn conditions_summary_lang(t: &TargetFolder, lang: crate::i18n::Lang) -> String {
+    use crate::i18n::Lang;
     if t.kind == FolderKind::Divers {
-        return "repli · tout type de fichier".to_string();
+        return lang
+            .tr("repli · tout type de fichier", "fallback · any file type")
+            .to_string();
     }
     let mut parts: Vec<String> = Vec::new();
     if !t.extensions.is_empty() {
@@ -90,7 +120,10 @@ pub(super) fn conditions_summary(t: &TargetFolder) -> String {
     }
     if !t.keywords.is_empty() {
         let shown: Vec<String> = t.keywords.iter().take(3).cloned().collect();
-        let mut s = format!("mots-clés {}", shown.join(", "));
+        let mut s = match lang {
+            Lang::Fr => format!("mots-clés {}", shown.join(", ")),
+            Lang::En => format!("keywords {}", shown.join(", ")),
+        };
         if t.keywords.len() > 3 {
             s.push_str(&format!(" +{}", t.keywords.len() - 3));
         }
@@ -102,19 +135,23 @@ pub(super) fn conditions_summary(t: &TargetFolder) -> String {
     }
     if t.min_size_mb > 0.0 || t.max_size_mb > 0.0 {
         let min = if t.min_size_mb > 0.0 {
-            fmt_mb(t.min_size_mb)
+            crate::i18n::fmt_mb_lang(lang, t.min_size_mb)
         } else {
             "0".into()
         };
         let max = if t.max_size_mb > 0.0 {
-            fmt_mb(t.max_size_mb)
+            crate::i18n::fmt_mb_lang(lang, t.max_size_mb)
         } else {
             "∞".into()
         };
-        parts.push(format!("taille {min}–{max} Mo"));
+        parts.push(match lang {
+            Lang::Fr => format!("taille {min}–{max} Mo"),
+            Lang::En => format!("size {min}-{max} MB"),
+        });
     }
     if parts.is_empty() {
-        "tout contenu accepté".to_string()
+        lang.tr("tout contenu accepté", "any content accepted")
+            .to_string()
     } else {
         parts.join("  ·  ")
     }
@@ -125,18 +162,27 @@ pub(super) fn render_target_row(
     idx: usize,
     target: &TargetFolder,
     total: usize,
+    lang: crate::i18n::Lang,
 ) -> Option<TargetAction> {
+    use crate::i18n::Lang;
     let mut action: Option<TargetAction> = None;
     let enabled = target.enabled;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui::chip(ui, &(idx + 1).to_string(), ui::TEXT_SOFT)
-            .on_hover_text(format!(
-                "priorité {} · rang {} dans la liste : les règles sont évaluées dans cet ordre, la première qui correspond gagne",
-                idx + 1,
-                idx + 1
-            ));
-        ui::chip(ui, target.kind.label_fr(), ui::TEXT_SOFT);
+            .on_hover_text(match lang {
+                Lang::Fr => format!(
+                    "priorité {} · rang {} dans la liste : les règles sont évaluées dans cet ordre, la première qui correspond gagne",
+                    idx + 1,
+                    idx + 1
+                ),
+                Lang::En => format!(
+                    "priority {} · rank {} in the list: rules are evaluated in this order, the first match wins",
+                    idx + 1,
+                    idx + 1
+                ),
+            });
+        ui::chip(ui, target.kind.label(lang), ui::TEXT_SOFT);
         ui::label(
             ui,
             truncate_chars(&target.name, 26),
@@ -144,25 +190,31 @@ pub(super) fn render_target_row(
             if enabled { ui::TEXT } else { ui::MUTED },
         );
         if target.has_explicit_criteria() {
-            ui::chip(ui, "testée en premier", ui::TEXT_SOFT).on_hover_text(
+            ui::chip(
+                ui,
+                lang.tr("testée en premier", "tested first"),
+                ui::TEXT_SOFT,
+            )
+            .on_hover_text(lang.tr(
                 "règle explicite (mots-clés, type MIME ou taille) : elle est évaluée avant les correspondances par extension",
-            );
+                "explicit rule (keywords, MIME type or size): evaluated before extension matches",
+            ));
         }
         if !enabled {
-            ui::chip(ui, "inactif", ui::MUTED);
+            ui::chip(ui, lang.tr("inactif", "inactive"), ui::MUTED);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            if ui::button_small(ui, "modifier", BtnKind::Ghost).clicked() {
+            if ui::button_small(ui, lang.tr("modifier", "edit"), BtnKind::Ghost).clicked() {
                 action = Some(TargetAction::Edit(idx));
             }
             ui.add_enabled_ui(idx + 1 < total, |ui| {
-                if ui::button_small(ui, "descendre", BtnKind::Ghost).clicked() {
+                if ui::button_small(ui, lang.tr("descendre", "down"), BtnKind::Ghost).clicked() {
                     action = Some(TargetAction::MoveDown(idx));
                 }
             });
             ui.add_enabled_ui(idx > 0, |ui| {
-                if ui::button_small(ui, "monter", BtnKind::Ghost).clicked() {
+                if ui::button_small(ui, lang.tr("monter", "up"), BtnKind::Ghost).clicked() {
                     action = Some(TargetAction::MoveUp(idx));
                 }
             });
@@ -171,10 +223,14 @@ pub(super) fn render_target_row(
     let path_s = truncate_chars(&target.path.display().to_string(), 84);
     ui.add(egui::Label::new(ui::mono(path_s, 10.5, ui::MUTED)).truncate())
         .on_hover_text(target.path.display().to_string());
-    let cond = conditions_summary(target);
+    let cond = conditions_summary_lang(target, lang);
     ui.add(
         egui::Label::new(ui::mono(
-            format!("conditions  {}", truncate_chars(&cond, 96)),
+            format!(
+                "{}  {}",
+                lang.tr("conditions", "conditions"),
+                truncate_chars(&cond, 96)
+            ),
             10.5,
             ui::TEXT_SOFT,
         ))

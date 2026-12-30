@@ -1,5 +1,6 @@
 //! Configuration TOML de ColdSort, stockée dans `%APPDATA%\ColdSort\config.toml`.
 
+use crate::i18n::Lang;
 use crate::model::{keyword_in_text, normalize_text, FileKind};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -47,15 +48,25 @@ impl Default for FolderKind {
 
 impl FolderKind {
     pub fn label_fr(self) -> &'static str {
-        match self {
-            FolderKind::Documents => "documents",
-            FolderKind::Images => "images",
-            FolderKind::Videos => "vidéos",
-            FolderKind::Audio => "audio",
-            FolderKind::Archives => "archives",
-            FolderKind::Programs => "programmes",
-            FolderKind::Divers => "divers (repli)",
-            FolderKind::Any => "tout contenu",
+        self.label(Lang::Fr)
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (FolderKind::Documents, Lang::Fr) => "documents",
+            (FolderKind::Documents, Lang::En) => "documents",
+            (FolderKind::Images, Lang::Fr) => "images",
+            (FolderKind::Images, Lang::En) => "images",
+            (FolderKind::Videos, Lang::Fr) => "vidéos",
+            (FolderKind::Videos, Lang::En) => "videos",
+            (FolderKind::Audio, _) => "audio",
+            (FolderKind::Archives, _) => "archives",
+            (FolderKind::Programs, Lang::Fr) => "programmes",
+            (FolderKind::Programs, Lang::En) => "programs",
+            (FolderKind::Divers, Lang::Fr) => "divers (repli)",
+            (FolderKind::Divers, Lang::En) => "misc (fallback)",
+            (FolderKind::Any, Lang::Fr) => "tout contenu",
+            (FolderKind::Any, Lang::En) => "any content",
         }
     }
 
@@ -256,9 +267,15 @@ impl Default for FallbackMode {
 
 impl FallbackMode {
     pub fn label_fr(self) -> &'static str {
-        match self {
-            FallbackMode::Divers => "dossier Divers",
-            FallbackMode::Unsorted => "dossier non trié",
+        self.label(Lang::Fr)
+    }
+
+    pub fn label(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (FallbackMode::Divers, Lang::Fr) => "dossier Divers",
+            (FallbackMode::Divers, Lang::En) => "Misc folder",
+            (FallbackMode::Unsorted, Lang::Fr) => "dossier non trié",
+            (FallbackMode::Unsorted, Lang::En) => "unsorted folder",
         }
     }
 }
@@ -289,6 +306,9 @@ impl Default for AiSettings {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Langue de l'interface (défaut FR pour les anciens fichiers).
+    #[serde(default)]
+    pub lang: Lang,
     pub watched_folder: PathBuf,
     pub targets: Vec<TargetFolder>,
     pub create_missing_targets: bool,
@@ -383,6 +403,7 @@ impl Settings {
         targets.push(divers);
 
         Self {
+            lang: Lang::Fr,
             watched_folder: downloads,
             targets,
             create_missing_targets: true,
@@ -566,6 +587,30 @@ mod tests {
             s.targets[0].path,
             PathBuf::from("C:/Users/Teo/Downloads/ColdSort/Documents")
         );
+    }
+
+    #[test]
+    fn ancienne_configuration_sans_langue() {
+        // Un config.toml antérieur (sans champ lang) reste valide et garde le FR.
+        let text = toml::to_string_pretty(&Settings::default_for(PathBuf::from(
+            "C:/Users/Teo/Downloads",
+        )))
+        .unwrap();
+        let text = text.replace("\nlang = \"fr\"", "");
+        let s: Settings =
+            toml::from_str(&text).expect("une configuration antérieure doit rester valide");
+        assert_eq!(s.lang, Lang::Fr);
+    }
+
+    #[test]
+    fn langue_serialisee_dans_config() {
+        let mut s = Settings::default_for(PathBuf::from("C:/Users/Teo/Downloads"));
+        s.lang = Lang::En;
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert!(text.contains("lang = \"en\""), "{text}");
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(back.lang, Lang::En);
+        assert_eq!(Settings::default().lang, Lang::Fr);
     }
 
     #[test]

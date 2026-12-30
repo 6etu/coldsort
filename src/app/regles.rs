@@ -9,11 +9,14 @@ impl ColdSortApp {
     pub(super) fn render_regles_content(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui::label(ui, "règles", 26.0, ui::TEXT);
+                ui::label(ui, self.tr("règles", "rules"), 26.0, ui::TEXT);
                 ui.add_space(1.0);
                 ui::label(
                     ui,
-                    "dossiers cibles · l'ordre de la liste est la priorité : la première règle qui correspond gagne",
+                    self.tr(
+                        "dossiers cibles · l'ordre de la liste est la priorité : la première règle qui correspond gagne",
+                        "target folders · list order is priority: the first matching rule wins",
+                    ),
                     11.5,
                     ui::MUTED,
                 );
@@ -31,26 +34,28 @@ impl ColdSortApp {
         let mut add_clicked = false;
         let mut action: Option<TargetAction> = None;
         let total = self.settings.targets.len();
-        let warnings = global_warnings(&self.settings);
+        let lang = self.lang();
+        let warnings = global_warnings(&self.settings, lang);
         ui::card_frame().show(ui, |ui| {
             ui.set_width(inner_w);
             ui.horizontal(|ui| {
-                ui::section_title(ui, "dossiers cibles");
+                ui::section_title(ui, self.tr("dossiers cibles", "target folders"));
                 ui.add_space(2.0);
                 ui::chip(ui, &total.to_string(), ui::MUTED);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui::button_small(ui, "+ ajouter", BtnKind::Secondary).clicked() {
+                    if ui::button_small(ui, self.tr("+ ajouter", "+ add"), BtnKind::Secondary).clicked()
+                    {
                         add_clicked = true;
                     }
                 });
             });
             ui.add_space(8.0);
             for (idx, target) in self.settings.targets.iter().enumerate() {
-                if let Some(a) = render_target_row(ui, idx, target, total) {
+                if let Some(a) = render_target_row(ui, idx, target, total, lang) {
                     action = Some(a);
                 }
                 // Avertissements propres à la cible, juste sous sa ligne dans la carte.
-                let own = target_row_warnings(&self.settings, idx, target);
+                let own = target_row_warnings(&self.settings, idx, target, lang);
                 for w in &own {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -65,7 +70,10 @@ impl ColdSortApp {
             if total == 0 {
                 ui::label(
                     ui,
-                    "aucun dossier cible · ajoutez-en un pour commencer",
+                    self.tr(
+                        "aucun dossier cible · ajoutez-en un pour commencer",
+                        "no target folder · add one to get started",
+                    ),
                     11.5,
                     ui::MUTED,
                 );
@@ -73,7 +81,10 @@ impl ColdSortApp {
             ui.add_space(8.0);
             ui::label(
                 ui,
-                "les règles avec mots-clés, type MIME ou taille (testées en premier) passent avant les extensions · réordonnez avec monter / descendre",
+                self.tr(
+                    "les règles avec mots-clés, type MIME ou taille (testées en premier) passent avant les extensions · réordonnez avec monter / descendre",
+                    "rules with keywords, MIME type or size (tested first) come before extensions · reorder with up / down",
+                ),
                 10.0,
                 ui::MUTED,
             );
@@ -116,11 +127,14 @@ impl ColdSortApp {
         let inner_w = col_w - 32.0;
         ui::card_frame().show(ui, |ui| {
             ui.set_width(inner_w);
-            ui::section_title(ui, "tester une règle");
+            ui::section_title(ui, self.tr("tester une règle", "test a rule"));
             ui.add_space(4.0);
             ui::label(
                 ui,
-                "test sur le nom seul — le tri réel lit aussi le contenu du fichier",
+                self.tr(
+                    "test sur le nom seul — le tri réel lit aussi le contenu du fichier",
+                    "name-only test: real sorting also reads the file content",
+                ),
                 11.5,
                 ui::TEXT_SOFT,
             );
@@ -134,7 +148,10 @@ impl ColdSortApp {
             ui.add_space(4.0);
             ui::label(
                 ui,
-                "saisissez un nom de fichier complet, extension comprise (ex. facture_edf.pdf) · rien n'est déplacé ni enregistré",
+                self.tr(
+                    "saisissez un nom de fichier complet, extension comprise (ex. facture_edf.pdf) · rien n'est déplacé ni enregistré",
+                    "type a full file name including its extension (e.g. facture_edf.pdf) · nothing is moved or saved",
+                ),
                 10.0,
                 ui::MUTED,
             );
@@ -149,7 +166,10 @@ impl ColdSortApp {
             let Some((kind, mime)) = test.detected else {
                 ui::label(
                     ui,
-                    "[attention] extension absente ou inconnue — indiquez un nom complet avec son extension (ex. rapport.pdf) : le type réel n'est pas déductible",
+                    self.tr(
+                        "[attention] extension absente ou inconnue — indiquez un nom complet avec son extension (ex. rapport.pdf) : le type réel n'est pas déductible",
+                        "[attention] missing or unknown extension: give a full name with its extension (e.g. report.pdf); the real type cannot be deduced",
+                    ),
                     11.0,
                     ui::TEXT_SOFT,
                 );
@@ -157,12 +177,20 @@ impl ColdSortApp {
             };
             ui::label(
                 ui,
-                &format!(
-                    "type déduit de l'extension .{} : {} · {}",
-                    test.ext,
-                    kind.label_fr(),
-                    mime
-                ),
+                &match self.lang() {
+                    crate::i18n::Lang::Fr => format!(
+                        "type déduit de l'extension .{} : {} · {}",
+                        test.ext,
+                        kind.label_fr(),
+                        mime
+                    ),
+                    crate::i18n::Lang::En => format!(
+                        "type deduced from extension .{}: {} · {}",
+                        test.ext,
+                        kind.label(self.lang()),
+                        mime
+                    ),
+                },
                 11.0,
                 ui::TEXT_SOFT,
             );
@@ -172,48 +200,82 @@ impl ColdSortApp {
             };
             let target = w.target.and_then(|i| self.settings.targets.get(i));
             let tname = target.map(|t| t.name.as_str()).unwrap_or("?");
-            let (line, detail) = match w.role {
-                NameRole::Explicit => (
+            let lang = self.lang();
+            let (line, detail): (String, &'static str) = match (w.role, lang) {
+                (NameRole::Explicit, crate::i18n::Lang::Fr) => (
                     format!("règle gagnante : « {tname} » — testée en premier"),
                     "règle explicite : tous ses critères (hors taille) correspondent au nom",
                 ),
-                NameRole::SizeUndetermined => (
+                (NameRole::Explicit, crate::i18n::Lang::En) => (
+                    format!("winning rule: \"{tname}\" (tested first)"),
+                    "explicit rule: all its criteria (except size) match the name",
+                ),
+                (NameRole::SizeUndetermined, crate::i18n::Lang::Fr) => (
                     format!(
                         "règle « {tname} » : correspond au nom mais filtre par taille — non vérifiable ici"
                     ),
                     "taille non vérifiable sur le nom seul : selon la taille réelle du fichier, cette règle gagne ou la suivante l'emporte",
                 ),
-                NameRole::ByExtension => (
+                (NameRole::SizeUndetermined, crate::i18n::Lang::En) => (
+                    format!(
+                        "rule \"{tname}\": matches the name but filters by size, not verifiable here"
+                    ),
+                    "size cannot be checked from the name alone: depending on the real file size, this rule wins or the next one does",
+                ),
+                (NameRole::ByExtension, crate::i18n::Lang::Fr) => (
                     format!("règle gagnante : « {tname} » — par extension"),
                     "aucune règle explicite ne correspond au nom",
                 ),
-                NameRole::ByKind => (
+                (NameRole::ByExtension, crate::i18n::Lang::En) => (
+                    format!("winning rule: \"{tname}\" (by extension)"),
+                    "no explicit rule matches the name",
+                ),
+                (NameRole::ByKind, crate::i18n::Lang::Fr) => (
                     format!("règle gagnante : « {tname} » — par type accepté"),
                     "ce dossier n'impose pas d'extension",
                 ),
-                NameRole::ByKindFallback => (
+                (NameRole::ByKind, crate::i18n::Lang::En) => (
+                    format!("winning rule: \"{tname}\" (by accepted type)"),
+                    "this folder requires no specific extension",
+                ),
+                (NameRole::ByKindFallback, crate::i18n::Lang::Fr) => (
                     format!("règle gagnante : « {tname} » — par type accepté"),
                     "aucune extension ne correspond, orienté par la nature réelle du fichier",
                 ),
-                NameRole::DiversFallback => (
+                (NameRole::ByKindFallback, crate::i18n::Lang::En) => (
+                    format!("winning rule: \"{tname}\" (by accepted type)"),
+                    "no extension matches; routed by the real nature of the file",
+                ),
+                (NameRole::DiversFallback, crate::i18n::Lang::Fr) => (
                     format!("repli : « {tname} » (dossier Divers)"),
                     "aucune règle ne correspond au nom — repli « dossier Divers » configuré dans l'écran réglages",
                 ),
-                NameRole::Unsorted => (
+                (NameRole::DiversFallback, crate::i18n::Lang::En) => (
+                    format!("fallback: \"{tname}\" (Misc folder)"),
+                    "no rule matches the name: \"Misc folder\" fallback set in Settings",
+                ),
+                (NameRole::Unsorted, crate::i18n::Lang::Fr) => (
                     "repli : dossier non trié".to_string(),
                     "aucune règle ne correspond au nom — repli « dossier non trié » configuré dans l'écran réglages",
+                ),
+                (NameRole::Unsorted, crate::i18n::Lang::En) => (
+                    "fallback: unsorted folder".to_string(),
+                    "no rule matches the name: \"unsorted folder\" fallback set in Settings",
                 ),
             };
             ui::label(ui, &line, 12.0, ui::TEXT);
             ui::label(ui, detail, 10.5, ui::MUTED);
             ui.add_space(4.0);
-            let mut note = "non évaluables dans ce test : taille du fichier et contenu du fichier (texte extrait) — seuls le nom et l'extension sont lus".to_string();
+            let mut note = self.tr(
+                "non évaluables dans ce test : taille du fichier et contenu du fichier (texte extrait) — seuls le nom et l'extension sont lus",
+                "not testable here: file size and file content (extracted text); only the name and extension are read",
+            ).to_string();
             if let Some(t) = target {
                 if t.min_size_mb > 0.0 || t.max_size_mb > 0.0 {
-                    note.push_str(" · cette règle filtre aussi par taille");
+                    note.push_str(self.tr(" · cette règle filtre aussi par taille", " · this rule also filters by size"));
                 }
                 if !t.keywords.is_empty() {
-                    note.push_str(" · ses mots-clés ne sont vérifiés que dans le nom");
+                    note.push_str(self.tr(" · ses mots-clés ne sont vérifiés que dans le nom", " · its keywords are only checked in the name"));
                 }
             }
             ui.add(egui::Label::new(ui::mono(&note, 10.0, ui::MUTED)).wrap());
@@ -357,9 +419,14 @@ fn name_only_test(settings: &Settings, filename: &str) -> NameOnlyTest {
 /// Avertissements non bloquants d'une cible seule (type/extensions, sous-dossiers,
 /// bornes de taille) — partagés entre la liste et l'éditeur de cible.
 pub(super) fn local_target_warnings(t: &TargetFolder) -> Vec<String> {
+    local_target_warnings_lang(t, crate::i18n::Lang::Fr)
+}
+
+pub(super) fn local_target_warnings_lang(t: &TargetFolder, lang: crate::i18n::Lang) -> Vec<String> {
+    use crate::i18n::Lang;
     let mut out: Vec<String> = Vec::new();
     let name = if t.name.trim().is_empty() {
-        "dossier cible".to_string()
+        lang.tr("dossier cible", "target folder").to_string()
     } else {
         format!("« {} »", t.name.trim())
     };
@@ -371,57 +438,90 @@ pub(super) fn local_target_warnings(t: &TargetFolder) -> Vec<String> {
                 if t.kind.accepts(kind) {
                     None
                 } else {
-                    Some(format!(".{ext} ({})", kind.label_fr()))
+                    Some(format!(".{ext} ({})", kind.label(lang)))
                 }
             })
         })
         .collect();
     if !bad.is_empty() {
-        out.push(format!(
-            "{name} ({}) : incohérence entre le type et les extensions — {} ne correspond(ent) pas à ce type",
-            t.kind.label_fr(),
-            bad.join(", ")
-        ));
+        out.push(match lang {
+            Lang::Fr => format!(
+                "{name} ({}) : incohérence entre le type et les extensions — {} ne correspond(ent) pas à ce type",
+                t.kind.label(lang),
+                bad.join(", ")
+            ),
+            Lang::En => format!(
+                "{name} ({}) : mismatch between type and extensions: {} does not belong to this type",
+                t.kind.label(lang),
+                bad.join(", ")
+            ),
+        });
     }
     if t.subfolders && t.kind != FolderKind::Documents {
-        out.push(format!(
-            "{name} ({}) : sous-dossiers par thème ignorés — le moteur ne les crée que pour le type documents",
-            t.kind.label_fr()
-        ));
+        out.push(match lang {
+            Lang::Fr => format!(
+                "{name} ({}) : sous-dossiers par thème ignorés — le moteur ne les crée que pour le type documents",
+                t.kind.label(lang)
+            ),
+            Lang::En => format!(
+                "{name} ({}) : themed subfolders ignored; the engine creates them only for documents",
+                t.kind.label(lang)
+            ),
+        });
     }
     if t.min_size_mb > 0.0 && t.max_size_mb > 0.0 && t.min_size_mb > t.max_size_mb {
-        out.push(format!(
-            "{name} : taille minimale supérieure à la taille maximale"
-        ));
+        out.push(match lang {
+            Lang::Fr => format!("{name} : taille minimale supérieure à la taille maximale"),
+            Lang::En => format!("{name}: minimum size larger than maximum size"),
+        });
     }
     out
 }
 
 /// Avertissements propres à une cible (affichés sous sa ligne dans la carte).
-fn target_row_warnings(settings: &Settings, i: usize, t: &TargetFolder) -> Vec<String> {
+fn target_row_warnings(
+    settings: &Settings,
+    i: usize,
+    t: &TargetFolder,
+    lang: crate::i18n::Lang,
+) -> Vec<String> {
+    use crate::i18n::Lang;
     let mut out: Vec<String> = Vec::new();
     let name = if t.name.trim().is_empty() {
-        format!("dossier cible n°{}", i + 1)
+        match lang {
+            Lang::Fr => format!("dossier cible n°{}", i + 1),
+            Lang::En => format!("target folder #{}", i + 1),
+        }
     } else {
         format!("« {} »", t.name.trim())
     };
     if t.name.trim().is_empty() || t.path.to_string_lossy().trim().is_empty() {
-        out.push(format!(
-            "{name} sans nom ou sans chemin : cible vide, désactivée et ignorée"
-        ));
+        out.push(match lang {
+            Lang::Fr => {
+                format!("{name} sans nom ou sans chemin : cible vide, désactivée et ignorée")
+            }
+            Lang::En => {
+                format!("{name} has no name or path: empty target, disabled and ignored")
+            }
+        });
     }
-    out.extend(local_target_warnings(t));
+    out.extend(local_target_warnings_lang(t, lang));
     if !t.enabled && t.kind == FolderKind::Divers && settings.fallback_mode == FallbackMode::Divers
     {
-        out.push(format!(
-            "{name} est désactivé alors qu'il reçoit le repli « dossier Divers » — les fichiers sans règle iront dans le dossier non trié"
-        ));
+        out.push(match lang {
+            Lang::Fr => format!(
+                "{name} est désactivé alors qu'il reçoit le repli « dossier Divers » — les fichiers sans règle iront dans le dossier non trié"
+            ),
+            Lang::En => format!(
+                "{name} is disabled while receiving the \"Misc folder\" fallback: files without a rule will go to the unsorted folder"
+            ),
+        });
     }
     out
 }
 
 /// Avertissements globaux (repli sans cible appropriée), affichés sous la carte.
-fn global_warnings(settings: &Settings) -> Vec<String> {
+fn global_warnings(settings: &Settings, lang: crate::i18n::Lang) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if settings.fallback_mode == FallbackMode::Divers && settings.divers_target().is_none() {
         let any_divers = settings
@@ -430,8 +530,11 @@ fn global_warnings(settings: &Settings) -> Vec<String> {
             .any(|t| t.kind == FolderKind::Divers);
         if !any_divers {
             out.push(
-                "repli « dossier Divers » sélectionné mais aucun dossier cible de type divers n'existe — le repli tombe dans le dossier non trié"
-                    .to_string(),
+                lang.tr(
+                    "repli « dossier Divers » sélectionné mais aucun dossier cible de type divers n'existe — le repli tombe dans le dossier non trié",
+                    "\"Misc folder\" fallback selected but no misc target folder exists: the fallback goes to the unsorted folder",
+                )
+                .to_string(),
             );
         }
     }
@@ -441,11 +544,16 @@ fn global_warnings(settings: &Settings) -> Vec<String> {
 /// Tous les avertissements (par cible puis globaux), pour les tests et usages agrégés.
 #[cfg(test)]
 fn target_warnings(settings: &Settings) -> Vec<String> {
+    target_warnings_lang(settings, crate::i18n::Lang::Fr)
+}
+
+#[cfg(test)]
+fn target_warnings_lang(settings: &Settings, lang: crate::i18n::Lang) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (i, t) in settings.targets.iter().enumerate() {
-        out.extend(target_row_warnings(settings, i, t));
+        out.extend(target_row_warnings(settings, i, t, lang));
     }
-    out.extend(global_warnings(settings));
+    out.extend(global_warnings(settings, lang));
     out
 }
 

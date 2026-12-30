@@ -136,14 +136,27 @@ pub(super) fn collect_plan(
         ..JobSummary::default()
     };
     let watched = &ctx.settings.watched_folder;
+    let lang = ctx.settings.lang;
     if !dir_exists(watched) {
-        let msg = format!("dossier surveillé introuvable : {}", watched.display());
+        let msg = match lang {
+            crate::i18n::Lang::Fr => {
+                format!("dossier surveillé introuvable : {}", watched.display())
+            }
+            crate::i18n::Lang::En => format!("watched folder not found: {}", watched.display()),
+        };
         summary.fatal = Some(msg.clone());
         emit(JobEvent::JobFinished(summary.clone()));
         return summary;
     }
     if fs::read_dir(api_path(watched)).is_err() {
-        let msg = format!("accès refusé au dossier surveillé : {}", watched.display());
+        let msg = match lang {
+            crate::i18n::Lang::Fr => {
+                format!("accès refusé au dossier surveillé : {}", watched.display())
+            }
+            crate::i18n::Lang::En => {
+                format!("access denied to watched folder: {}", watched.display())
+            }
+        };
         summary.fatal = Some(msg.clone());
         emit(JobEvent::JobFinished(summary.clone()));
         return summary;
@@ -194,7 +207,12 @@ pub(super) fn collect_plan(
                     guard.left_in_place.push(LeftInPlace {
                         source: path.clone(),
                         category: LeftCategory::Skipped,
-                        raison_fr: "fichier disparu pendant l'analyse".to_string(),
+                        raison_fr: lang
+                            .tr(
+                                "fichier disparu pendant l'analyse",
+                                "file disappeared during the analysis",
+                            )
+                            .to_string(),
                     });
                 }
             }

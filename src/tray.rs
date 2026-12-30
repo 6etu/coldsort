@@ -30,6 +30,7 @@
 //! canal, réveil fenêtre, `poll()` qui draine) dans
 //! `%TEMP%\coldsort-tray.log`. Désactivé par défaut, aucun coût.
 
+use crate::i18n::Lang;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
@@ -141,9 +142,10 @@ pub struct TrayManager {
     #[allow(dead_code)]
     tray: TrayIcon,
     // Les MenuItem doivent rester vivants tant que le menu existe : le
-    // MenuIcon ne garde que le handle du menu natif. On les conserve donc ici.
-    #[allow(dead_code)]
-    _menu_items: (MenuItem, MenuItem),
+    // MenuIcon ne garde que le handle du menu natif. On les conserve ici.
+    menu_show: MenuItem,
+    menu_quit: MenuItem,
+    menu: Menu,
     /// Canal local : threads dédiés → thread UI.
     action_rx: Receiver<TrayAction>,
     /// Thread bloqué en `select` sur les receivers tray + menu.
@@ -166,9 +168,13 @@ impl TrayManager {
     /// `ctx` peut être `None` (ex. tests sans UI) : le thread émet alors
     /// simplement dans le canal local sans réveil egui.
     pub fn new(ctx: Option<eframe::egui::Context>) -> Option<Self> {
+        Self::new_lang(ctx, Lang::Fr)
+    }
+
+    pub fn new_lang(ctx: Option<eframe::egui::Context>, lang: Lang) -> Option<Self> {
         let menu = Menu::new();
-        let show = MenuItem::new("Ouvrir ColdSort", true, None);
-        let quit = MenuItem::new("Quitter", true, None);
+        let show = MenuItem::new(lang.tr("Ouvrir ColdSort", "Open ColdSort"), true, None);
+        let quit = MenuItem::new(lang.tr("Quitter", "Quit"), true, None);
         if menu.append(&show).is_err()
             || menu.append(&PredefinedMenuItem::separator()).is_err()
             || menu.append(&quit).is_err()
@@ -178,10 +184,14 @@ impl TrayManager {
         let show_id = show.id().clone();
         let quit_id = quit.id().clone();
         let icon = app_icon().ok()?;
+        let menu_for_tray = Menu::new();
+        let _ = menu_for_tray.append(&show);
+        let _ = menu_for_tray.append(&PredefinedMenuItem::separator());
+        let _ = menu_for_tray.append(&quit);
         let tray = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu_for_tray))
             .with_icon(icon)
-            .with_tooltip("coldsort — tri local")
+            .with_tooltip(lang.tr("coldsort — tri local", "coldsort — local sorting"))
             .with_menu_on_left_click(false)
             .build()
             .ok()?;
@@ -274,14 +284,31 @@ impl TrayManager {
             return None;
         }
 
+        let menu2 = Menu::new();
+        let show2 = MenuItem::new(lang.tr("Ouvrir ColdSort", "Open ColdSort"), true, None);
+        let quit2 = MenuItem::new(lang.tr("Quitter", "Quit"), true, None);
+        let _ = menu2.append(&show2);
+        let _ = menu2.append(&PredefinedMenuItem::separator());
+        let _ = menu2.append(&quit2);
         Some(Self {
             tray,
-            _menu_items: (show, quit),
+            menu_show: show,
+            menu_quit: quit,
+            menu,
             action_rx,
             forward_thread,
             stop,
             main_hwnd,
         })
+    }
+
+    /// Met à jour les libellés du menu (changement de langue à chaud) :
+    /// `set_text` sur les items existants, sans recréer le menu natif.
+    pub fn set_lang(&self, lang: Lang) {
+        let _ = &self.menu;
+        self.menu_show
+            .set_text(lang.tr("Ouvrir ColdSort", "Open ColdSort"));
+        self.menu_quit.set_text(lang.tr("Quitter", "Quit"));
     }
 
     /// Enregistre le HWND de la fenêtre principale (thread UI, à chaque
@@ -321,11 +348,17 @@ impl TrayManager {
         None
     }
 
+    pub fn new_lang(_ctx: Option<eframe::egui::Context>, _lang: Lang) -> Option<Self> {
+        None
+    }
+
     pub fn poll(&mut self) -> Option<TrayAction> {
         None
     }
 
     pub fn set_main_hwnd(&self, _hwnd: usize) {}
+
+    pub fn set_lang(&self, _lang: Lang) {}
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -524,7 +557,17 @@ pub fn create_tray(ctx: eframe::egui::Context) -> Option<TrayManager> {
     TrayManager::new(Some(ctx))
 }
 
+#[cfg(any(windows, target_os = "linux"))]
+pub fn create_tray_lang(ctx: eframe::egui::Context, lang: Lang) -> Option<TrayManager> {
+    TrayManager::new_lang(Some(ctx), lang)
+}
+
 #[cfg(not(any(windows, target_os = "linux")))]
 pub fn create_tray(_ctx: eframe::egui::Context) -> Option<TrayManager> {
+    None
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn create_tray_lang(_ctx: eframe::egui::Context, _lang: Lang) -> Option<TrayManager> {
     None
 }

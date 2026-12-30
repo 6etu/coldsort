@@ -23,7 +23,11 @@ pub struct DetectedFile {
 
 impl DetectedFile {
     pub fn type_label(&self) -> String {
-        format!("{} ({})", self.kind.label_fr(), format_label(&self.format))
+        self.type_label_lang(crate::i18n::Lang::Fr)
+    }
+
+    pub fn type_label_lang(&self, lang: crate::i18n::Lang) -> String {
+        format!("{} ({})", self.kind.label(lang), format_label(&self.format))
     }
 }
 

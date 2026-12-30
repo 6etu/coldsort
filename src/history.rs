@@ -372,25 +372,51 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryEntry> {
 
 /// Exporte les entrées en CSV UTF-8 (BOM pour Excel), avec en-têtes français.
 pub fn export_csv(entries: &[HistoryEntry], path: &Path) -> Result<(), String> {
+    export_csv_lang(entries, path, crate::i18n::Lang::Fr)
+}
+
+/// Comme [`export_csv`], avec en-têtes et libellés dans la langue demandée.
+pub fn export_csv_lang(
+    entries: &[HistoryEntry],
+    path: &Path,
+    lang: crate::i18n::Lang,
+) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("création du dossier d'export : {e}"))?;
     }
     let mut writer = csv::WriterBuilder::new().from_writer(Vec::<u8>::new());
-    let headers = [
-        "date",
-        "nom_fichier",
-        "dossier_source",
-        "dossier_destination",
-        "chemin_source",
-        "chemin_destination",
-        "methode",
-        "statut",
-        "explication",
-        "type_reel",
-        "taille_octets",
-        "empreinte_sha256",
-        "annule",
-    ];
+    let headers = match lang {
+        crate::i18n::Lang::Fr => [
+            "date",
+            "nom_fichier",
+            "dossier_source",
+            "dossier_destination",
+            "chemin_source",
+            "chemin_destination",
+            "methode",
+            "statut",
+            "explication",
+            "type_reel",
+            "taille_octets",
+            "empreinte_sha256",
+            "annule",
+        ],
+        crate::i18n::Lang::En => [
+            "date",
+            "file_name",
+            "source_folder",
+            "destination_folder",
+            "source_path",
+            "destination_path",
+            "method",
+            "status",
+            "explanation",
+            "real_type",
+            "size_bytes",
+            "sha256_fingerprint",
+            "undone",
+        ],
+    };
     writer
         .write_record(headers)
         .map_err(|e| format!("écriture de l'en-tête CSV : {e}"))?;
@@ -403,13 +429,19 @@ pub fn export_csv(entries: &[HistoryEntry], path: &Path) -> Result<(), String> {
             e.dest_dir.clone(),
             e.source_path.clone(),
             e.dest_path.clone(),
-            e.method.label_fr().to_string(),
-            e.status.label_fr().to_string(),
+            e.method.label(lang).to_string(),
+            e.status.label(lang).to_string(),
             e.explanation.clone(),
-            kind.label_fr().to_string(),
+            kind.label(lang).to_string(),
             e.file_size.to_string(),
             e.content_hash.clone().unwrap_or_default(),
-            if e.undone {
+            if lang == crate::i18n::Lang::En {
+                if e.undone {
+                    "yes".to_string()
+                } else {
+                    "no".to_string()
+                }
+            } else if e.undone {
                 "oui".to_string()
             } else {
                 "non".to_string()

@@ -18,17 +18,35 @@ pub struct UndoReport {
 
 impl UndoReport {
     pub fn summary(&self) -> String {
-        match (self.restored, self.failed) {
-            (0, 0) => "aucune entrée à annuler".to_string(),
-            (r, 0) => format!("{r} fichier(s) remis à leur emplacement d'origine"),
-            (0, f) => format!("annulation impossible ({f} échec(s))"),
-            (r, f) => format!("{r} fichier(s) restauré(s), {f} échec(s)"),
+        self.summary_lang(crate::i18n::Lang::Fr)
+    }
+
+    pub fn summary_lang(&self, lang: crate::i18n::Lang) -> String {
+        match (self.restored, self.failed, lang) {
+            (0, 0, crate::i18n::Lang::Fr) => "aucune entrée à annuler".to_string(),
+            (0, 0, crate::i18n::Lang::En) => "nothing to undo".to_string(),
+            (r, 0, crate::i18n::Lang::Fr) => {
+                format!("{r} fichier(s) remis à leur emplacement d'origine")
+            }
+            (r, 0, crate::i18n::Lang::En) => {
+                format!("{r} file(s) restored to their original location")
+            }
+            (0, f, crate::i18n::Lang::Fr) => format!("annulation impossible ({f} échec(s))"),
+            (0, f, crate::i18n::Lang::En) => format!("undo failed ({f} failure(s))"),
+            (r, f, crate::i18n::Lang::Fr) => {
+                format!("{r} fichier(s) restauré(s), {f} échec(s)")
+            }
+            (r, f, crate::i18n::Lang::En) => {
+                format!("{r} file(s) restored, {f} failure(s)")
+            }
         }
     }
 }
 
 /// Remet un fichier (ou un lot) à son emplacement d'origine, sans jamais écraser.
 pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
+    let lang = ctx.settings.lang;
+    let tr = |fr: &'static str, en: &'static str| lang.tr(fr, en);
     let mut report = UndoReport::default();
     for &id in ids {
         // Garantie : l'entrée fantôme « déplacé mais non journalisé » (id 0)
@@ -37,7 +55,11 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             report.failed += 1;
             report.failures.push((
                 "entrée #0".to_string(),
-                "déplacé mais non journalisé — rien à restaurer".to_string(),
+                tr(
+                    "déplacé mais non journalisé — rien à restaurer",
+                    "moved but not logged: nothing to restore",
+                )
+                .to_string(),
             ));
             continue;
         }
@@ -47,7 +69,11 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
                 report.failed += 1;
                 report.failures.push((
                     format!("#{id}"),
-                    "entrée introuvable dans l'historique".to_string(),
+                    tr(
+                        "entrée introuvable dans l'historique",
+                        "entry not found in history",
+                    )
+                    .to_string(),
                 ));
                 continue;
             }
@@ -55,7 +81,10 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
                 report.failed += 1;
                 report.failures.push((
                     format!("#{id}"),
-                    format!("lecture de l'entrée impossible : {e}"),
+                    match lang {
+                        crate::i18n::Lang::Fr => format!("lecture de l'entrée impossible : {e}"),
+                        crate::i18n::Lang::En => format!("could not read entry: {e}"),
+                    },
                 ));
                 continue;
             }
@@ -65,7 +94,11 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             report.failed += 1;
             report.failures.push((
                 name,
-                "l'entrée n'est pas un déplacement annulable".to_string(),
+                tr(
+                    "l'entrée n'est pas un déplacement annulable",
+                    "the entry is not an undoable move",
+                )
+                .to_string(),
             ));
             continue;
         }
@@ -74,12 +107,23 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             report.failed += 1;
             report.failures.push((
                 name.clone(),
-                format!("destination absente : {} n'existe plus", entry.dest_path),
+                match lang {
+                    crate::i18n::Lang::Fr => {
+                        format!("destination absente : {} n'existe plus", entry.dest_path)
+                    }
+                    crate::i18n::Lang::En => {
+                        format!("destination missing: {} no longer exists", entry.dest_path)
+                    }
+                },
             ));
-            let _ = append_log(
+            let _ = append_log_lang(
                 ctx.log_path,
                 &entry,
-                "annulation impossible (destination absente)",
+                tr(
+                    "annulation impossible (destination absente)",
+                    "undo failed (destination missing)",
+                ),
+                lang,
             );
             continue;
         }
@@ -89,7 +133,14 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
                 report.failed += 1;
                 report.failures.push((
                     name.clone(),
-                    format!("recréation du dossier source impossible : {e}"),
+                    match lang {
+                        crate::i18n::Lang::Fr => {
+                            format!("recréation du dossier source impossible : {e}")
+                        }
+                        crate::i18n::Lang::En => {
+                            format!("could not recreate source folder: {e}")
+                        }
+                    },
                 ));
                 continue;
             }
@@ -100,7 +151,11 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
                 report.failed += 1;
                 report.failures.push((
                     name.clone(),
-                    "aucun nom disponible pour restaurer (dossier source occupé)".to_string(),
+                    tr(
+                        "aucun nom disponible pour restaurer (dossier source occupé)",
+                        "no name available to restore (source folder taken)",
+                    )
+                    .to_string(),
                 ));
                 continue;
             }
@@ -111,13 +166,21 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
             .unwrap_or(false);
         if let Err(e) = super::move_file(&api_path(&dest_path), &api_path(&restore_path)) {
             report.failed += 1;
-            report
-                .failures
-                .push((name.clone(), format!("déplacement retour impossible : {e}")));
-            let _ = append_log(
+            report.failures.push((
+                name.clone(),
+                match lang {
+                    crate::i18n::Lang::Fr => format!("déplacement retour impossible : {e}"),
+                    crate::i18n::Lang::En => format!("move back failed: {e}"),
+                },
+            ));
+            let _ = append_log_lang(
                 ctx.log_path,
                 &entry,
-                "annulation impossible (déplacement retour)",
+                tr(
+                    "annulation impossible (déplacement retour)",
+                    "undo failed (move back)",
+                ),
+                lang,
             );
             continue;
         }
@@ -128,18 +191,45 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
                 report.failed += 1;
                 report.failures.push((
                     name.clone(),
-                    "entrée déjà annulée — rien de plus à restaurer".to_string(),
+                    tr(
+                        "entrée déjà annulée — rien de plus à restaurer",
+                        "entry already undone: nothing more to restore",
+                    )
+                    .to_string(),
                 ));
-                let _ = append_log(ctx.log_path, &entry, "annulation impossible (déjà annulée)");
+                let _ = append_log_lang(
+                    ctx.log_path,
+                    &entry,
+                    tr(
+                        "annulation impossible (déjà annulée)",
+                        "undo failed (already undone)",
+                    ),
+                    lang,
+                );
                 continue;
             }
             Err(e) => {
                 report.failed += 1;
                 report.failures.push((
                     name.clone(),
-                    format!("fichier remis en place mais historique non mis à jour : {e}"),
+                    match lang {
+                        crate::i18n::Lang::Fr => {
+                            format!("fichier remis en place mais historique non mis à jour : {e}")
+                        }
+                        crate::i18n::Lang::En => {
+                            format!("file restored but history not updated: {e}")
+                        }
+                    },
                 ));
-                let _ = append_log(ctx.log_path, &entry, "annulé (historique non mis à jour)");
+                let _ = append_log_lang(
+                    ctx.log_path,
+                    &entry,
+                    tr(
+                        "annulé (historique non mis à jour)",
+                        "undone (history not updated)",
+                    ),
+                    lang,
+                );
                 continue;
             }
             Ok(true) => {}
@@ -147,18 +237,28 @@ pub fn undo_entries(ctx: &EngineCtx<'_>, ids: &[i64]) -> UndoReport {
         let mut undo_entry = entry.clone();
         undo_entry.dest_path = restore_path.display().to_string();
         undo_entry.explanation = if renamed {
-            format!(
-                "annulé : remis à l'emplacement d'origine sous « {} » (nom d'origine occupé, aucun écrasement)",
-                restore_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
-            )
+            match lang {
+                crate::i18n::Lang::Fr => format!(
+                    "annulé : remis à l'emplacement d'origine sous « {} » (nom d'origine occupé, aucun écrasement)",
+                    restore_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                ),
+                crate::i18n::Lang::En => format!(
+                    "undone: restored to the original location as \"{}\" (original name taken, no overwriting)",
+                    restore_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                ),
+            }
         } else {
-            "annulé : remis à son emplacement d'origine".to_string()
+            tr(
+                "annulé : remis à son emplacement d'origine",
+                "undone: restored to its original location",
+            )
+            .to_string()
         };
-        let _ = append_log(ctx.log_path, &undo_entry, "annulé");
+        let _ = append_log_lang(ctx.log_path, &undo_entry, tr("annulé", "undone"), lang);
         report.restored += 1;
         report.successes.push((entry.id, name));
     }
-    report.message = report.summary();
+    report.message = report.summary_lang(lang);
     report
 }
 
@@ -166,6 +266,8 @@ fn open_worker_history(db_path: &Path, tx: &Sender<JobEvent>) -> Option<History>
     match History::open(db_path) {
         Ok(h) => Some(h),
         Err(e) => {
+            // Message moteur repris tel quel par le toast ; la langue est
+            // portée par les réglages du worker, pas par ce helper.
             let _ = tx.send(JobEvent::Notice(format!("historique indisponible : {e}")));
             None
         }
@@ -512,25 +614,46 @@ fn sleep_interruptible(total: Duration, stop: &Arc<AtomicBool>, wake: &Arc<Atomi
 
 /// Formate un résumé de job pour l'interface.
 pub fn summary_message(summary: &JobSummary) -> String {
+    summary_message_lang(summary, crate::i18n::Lang::Fr)
+}
+
+pub fn summary_message_lang(summary: &JobSummary, lang: crate::i18n::Lang) -> String {
+    use crate::i18n::{format_bytes_lang, Lang};
     if let Some(fatal) = &summary.fatal {
         return fatal.clone();
     }
     let mode = summary.mode.unwrap_or(JobMode::Simulate);
     if summary.total == 0 {
-        return match mode {
-            JobMode::Simulate => "analyse terminée · aucun fichier à analyser".to_string(),
-            JobMode::Sort => "tri terminé · aucun fichier à trier".to_string(),
+        return match (mode, lang) {
+            (JobMode::Simulate, Lang::Fr) => {
+                "analyse terminée · aucun fichier à analyser".to_string()
+            }
+            (JobMode::Simulate, Lang::En) => "analysis finished · no file to analyze".to_string(),
+            (JobMode::Sort, Lang::Fr) => "tri terminé · aucun fichier à trier".to_string(),
+            (JobMode::Sort, Lang::En) => "sorting finished · no file to sort".to_string(),
         };
     }
-    match mode {
-        JobMode::Simulate => format!(
+    match (mode, lang) {
+        (JobMode::Simulate, Lang::Fr) => format!(
             "analyse simulée · {} fichier(s) · {} déplacé(s) simulé(s) · {} doublon(s) · {} ignoré(s) · {} erreur(s)",
             summary.total, summary.simulated, summary.duplicates, summary.ignored, summary.errors
         ),
-        JobMode::Sort => format!(
+        (JobMode::Simulate, Lang::En) => format!(
+            "simulated analysis · {} file(s) · {} simulated move(s) · {} duplicate(s) · {} ignored · {} error(s)",
+            summary.total, summary.simulated, summary.duplicates, summary.ignored, summary.errors
+        ),
+        (JobMode::Sort, Lang::Fr) => format!(
             "tri terminé · {} déplacé(s) · {} libéré(s) · {} doublon(s) · {} ignoré(s) · {} erreur(s)",
             summary.moved,
             format_bytes_fr(summary.bytes_freed as f64),
+            summary.duplicates,
+            summary.ignored,
+            summary.errors
+        ),
+        (JobMode::Sort, Lang::En) => format!(
+            "sorting finished · {} moved · {} freed · {} duplicate(s) · {} ignored · {} error(s)",
+            summary.moved,
+            format_bytes_lang(lang, summary.bytes_freed as f64),
             summary.duplicates,
             summary.ignored,
             summary.errors

@@ -17,19 +17,38 @@ pub struct ThemeResult {
 
 impl ThemeResult {
     pub fn explanation(&self) -> String {
-        match (self.folder, self.ambiguous) {
-            (Some(folder), false) => format!(
+        self.explanation_lang(crate::i18n::Lang::Fr)
+    }
+
+    pub fn explanation_lang(&self, lang: crate::i18n::Lang) -> String {
+        use crate::i18n::Lang;
+        match (self.folder, self.ambiguous, lang) {
+            (Some(folder), false, Lang::Fr) => format!(
                 "thème « {folder} » détecté ({} ; score {:.1})",
                 self.reasons.join(", "),
                 self.top_score
             ),
-            _ => {
-                if self.reasons.is_empty() {
-                    "aucun thème documentaire reconnu".to_string()
-                } else {
-                    format!("thème ambigu ({})", self.reasons.join(", "))
+            (Some(folder), false, Lang::En) => format!(
+                "theme \"{folder}\" detected ({}; score {:.1})",
+                self.reasons.join(", "),
+                self.top_score
+            ),
+            _ => match lang {
+                Lang::Fr => {
+                    if self.reasons.is_empty() {
+                        "aucun thème documentaire reconnu".to_string()
+                    } else {
+                        format!("thème ambigu ({})", self.reasons.join(", "))
+                    }
                 }
-            }
+                Lang::En => {
+                    if self.reasons.is_empty() {
+                        "no document theme recognized".to_string()
+                    } else {
+                        format!("ambiguous theme ({})", self.reasons.join(", "))
+                    }
+                }
+            },
         }
     }
 }
