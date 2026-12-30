@@ -57,6 +57,7 @@ impl ColdSortApp {
                     .id_salt("plan_scroll")
                     .max_height(scroll_h)
                     .auto_shrink([false, false])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                     .show(ui, |ui| {
                         ui.set_width(cw);
                         self.render_plan_body(ui, &plan);
@@ -292,11 +293,6 @@ impl ColdSortApp {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                let dest_dir = mv
-                    .destination
-                    .parent()
-                    .map(|p| tail_components(&p.display().to_string(), 2))
-                    .unwrap_or_default();
                 let prudent = self.move_is_prudent(mv);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -320,11 +316,7 @@ impl ColdSortApp {
                             .on_hover_text(mv.source.display().to_string());
                             ui::label(
                                 ui,
-                                &format!(
-                                    "→ {}/{}",
-                                    truncate_chars(&dest_dir, 4),
-                                    truncate_chars(&dest_name, 34)
-                                ),
+                                &format!("→ {}", truncate_chars(&dest_name, 34)),
                                 11.0,
                                 ui::TEXT_SOFT,
                             )
